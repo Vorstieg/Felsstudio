@@ -1,20 +1,33 @@
 import { Vector3 } from 'three';
-import type {
-	CustomTopoIcon as SchemaCustomTopoIcon,
-	FixPoint,
-	FelsTopoDocument,
-	Route,
-	TextLabel,
-	TopoOverlayImage as SchemaTopoOverlayImage
-} from '@vorstieg/fels-types/types';
+import type { FixPoint, FelsTopoDocument, Route, TextLabel } from '@vorstieg/fels-types/types';
 import type { OutlineDraft } from '$lib/assets/js/outline-geometry.ts';
 import type { ClusteringHit, TopoCluster } from './clustering-types.ts';
 import type { TopoDrawingTarget } from './topo-drawing-target.ts';
 
-export type CustomTopoIcon = Required<
-	Pick<SchemaCustomTopoIcon, 'id' | 'name' | 'icon' | 'width' | 'height'>
->;
-export type TopoOverlayImage = SchemaTopoOverlayImage & { name: string };
+export type CustomTopoIcon = {
+	id: string;
+	name: string;
+	icon: string;
+	width: number;
+	height: number;
+};
+
+export type TopoOverlayImage = {
+	id: string;
+	name: string;
+	src: string;
+	position2D: [number, number];
+	width: number;
+	height: number;
+	rotation2D?: number;
+	scale2D?: number;
+	scaleX2D?: number;
+	scaleY2D?: number;
+	opacity?: number;
+	placement?: 'behind' | 'above';
+	visible?: boolean;
+	locked?: boolean;
+};
 
 export type Topo2DEditorDocument = Pick<
 	FelsTopoDocument,
@@ -161,7 +174,7 @@ export interface Topo2DEditorTransientState {
 }
 
 export function createInitialTopo(
-	topo: Partial<Topo2DEditorDocument> = {
+	topo: Partial<FelsTopoDocument | Topo2DEditorDocument> = {
 		description: '',
 		tags: [],
 		date: '',
@@ -172,12 +185,26 @@ export function createInitialTopo(
 		backgroundFit: 'contain'
 	}
 ): Topo2DEditorDocument {
+	const { customIcons: rawCustomIcons, overlayImages: rawOverlayImages, ...rest } = topo;
+	const customIcons = rawCustomIcons?.map((item) => ({
+		id: item.id,
+		name: item.name || item.id,
+		icon: item.icon,
+		width: item.width ?? 24,
+		height: item.height ?? 24
+	}));
+	const overlayImages = rawOverlayImages?.map((item) => ({
+		...item,
+		name: item.name || item.id
+	}));
 	return {
-		...topo,
-		routes: topo.routes ?? [],
-		fixPoints: topo.fixPoints ?? [],
-		outlines: topo.outlines ?? [],
-		textLabels: topo.textLabels ?? []
+		...rest,
+		routes: rest.routes ?? [],
+		fixPoints: rest.fixPoints ?? [],
+		outlines: (rest.outlines ?? []) as OutlineDraft[],
+		textLabels: rest.textLabels ?? [],
+		...(customIcons ? { customIcons } : {}),
+		...(overlayImages ? { overlayImages } : {})
 	};
 }
 

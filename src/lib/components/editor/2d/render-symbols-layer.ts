@@ -39,7 +39,7 @@ export function renderSymbolsLayer({
 	const symbolEditTool = editTools?.symbol;
 	const symbolLayerState = layerStates?.symbols ?? { visible: true, locked: false };
 	const symbolsLayer = layers.symbols;
-	symbolsLayer.style('display', symbolLayerState.visible ? null : 'none');
+	symbolsLayer.style('display', symbolLayerState.visible ? '' : 'none');
 	if (!symbolLayerState.visible) return;
 	const symbols = topo.fixPoints || [];
 	const hasSelectedRouteOrOutline =

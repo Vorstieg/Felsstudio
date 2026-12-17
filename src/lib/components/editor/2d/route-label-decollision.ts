@@ -82,7 +82,7 @@ export function computeDeconflictedLabelOffset(
 	const maxY = (1 - EDGE_MARGIN_NORM) * height;
 	const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
-	let best: { x: number; y: number; distSq: number } | null = null;
+	let best: { x: number; y: number; distSq: number } | undefined;
 	for (let ring = 1; ring <= 8; ring++) {
 		const xSteps = [0];
 		for (let step = 1; step <= ring; step++) {
@@ -104,9 +104,10 @@ export function computeDeconflictedLabelOffset(
 				}
 			}
 		}
-		if (best) break;
+		if (best) {
+			return [(best.x - anchor[0] * width) / width, (best.y - anchor[1] * height) / height];
+		}
 	}
 
-	if (!best) return undefined;
-	return [(best.x - anchor[0] * width) / width, (best.y - anchor[1] * height) / height];
+	return undefined;
 }

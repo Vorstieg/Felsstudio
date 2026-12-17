@@ -87,7 +87,9 @@
 				? [
 						{
 							path: workspaceNodeDocumentPaths(node).topo,
-							name: node.entry.properties.name || node.topo.name || node.entry.properties.id,
+							name: String(
+								node.entry.properties.name || node.topo.name || node.entry.properties.id
+							),
 							data: node.topo
 						}
 					]
@@ -699,10 +701,13 @@
 													type="button"
 													class={`shrink-0 rounded-sm border px-1 py-0.5 text-[9px] font-bold leading-none transition-none ${meta.badgeClass}`}
 													title={$_('editor.click_role_to_change')}
-													onclick={() =>
-														onUpdateRoutePath(document.path, route.id, feature.id, {
-															role: nextRoutePathRole(ref.role)
-														})}
+													onclick={() => {
+														if (feature.id !== undefined) {
+															onUpdateRoutePath(document.path, route.id, feature.id, {
+																role: nextRoutePathRole(ref.role)
+															});
+														}
+													}}
 												>
 													{$_(meta.shortLabelKey)}
 												</button>
@@ -711,7 +716,11 @@
 													class="ml-0.5 shrink-0 text-warm-gray-400 hover:text-rose-600"
 													title={$_('editor.unassign_path')}
 													aria-label={$_('editor.unassign_path')}
-													onclick={() => onRemoveRoutePath(document.path, route.id, feature.id)}
+													onclick={() => {
+														if (feature.id !== undefined) {
+															onRemoveRoutePath(document.path, route.id, feature.id);
+														}
+													}}
 												>
 													<i class="fa-solid fa-xmark text-[9px]"></i>
 												</button>
@@ -740,7 +749,7 @@
 											aria-label={$_('editor.assign_route')}
 											onchange={(event) => {
 												const routeId = event.currentTarget.value;
-												if (routeId) {
+												if (routeId && feature.id !== undefined) {
 													onAssignExistingRoutePath(
 														document.path,
 														routeId,
@@ -766,8 +775,11 @@
 												type="button"
 												class="shrink-0 rounded-sm border border-black/15 bg-white px-2 py-1 text-[10px] font-bold text-creator-blue hover:bg-creator-blue/5"
 												title={$_('editor.assign_to_all_routes')}
-												onclick={() =>
-													onAssignPathToAllRoutes(document.path, feature.id, defaultAssignRole)}
+												onclick={() => {
+													if (feature.id !== undefined) {
+														onAssignPathToAllRoutes(document.path, feature.id, defaultAssignRole);
+													}
+												}}
 											>
 												{$_('editor.assign_all_routes')}
 											</button>

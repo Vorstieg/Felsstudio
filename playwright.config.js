@@ -9,7 +9,8 @@ export default defineConfig({
 		'shared-drafts.spec.js',
 		'reviews.spec.js',
 		'flight-plan.spec.js',
-		'reconstruction.spec.js'
+		'reconstruction.spec.js',
+		'topo-2d-editor.spec.js'
 	],
 	fullyParallel: true,
 	workers: process.env.CI ? 2 : 3,

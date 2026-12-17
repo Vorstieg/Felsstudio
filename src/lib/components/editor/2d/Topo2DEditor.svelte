@@ -290,7 +290,7 @@
 	export async function exportPdf(includeBackground = true) {
 		if (!svgElement) return;
 		await exportTopoGuidebookPdf(svgElement, {
-			topo: editor.topo,
+			topo: { ...editor.topo, outlines: undefined },
 			title: editor.ui.name || 'Topo',
 			baseWidth: editor.viewport.baseWidth,
 			baseHeight: editor.viewport.baseHeight,

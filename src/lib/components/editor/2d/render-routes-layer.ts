@@ -50,7 +50,7 @@ export function renderRoutesLayer({
 	const routeEditTool = editTools?.route;
 	const routeLayerState = layerStates?.routes ?? { visible: true, locked: false };
 	const routesLayer = layers.routes;
-	routesLayer.style('display', routeLayerState.visible ? null : 'none');
+	routesLayer.style('display', routeLayerState.visible ? '' : 'none');
 	if (!routeLayerState.visible) return;
 	const routePath = (route: RenderedRoute) => {
 		const curve = getCurve(route.curve);

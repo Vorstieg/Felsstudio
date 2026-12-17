@@ -489,6 +489,7 @@ export function useCragGeometryEditor({
 			(ringPath, closed) => removePathVertex(ringPath, vertexIndex, { closed }),
 			polygonIndex
 		);
+		if (!next) return false;
 		state.commitGeometry(target, next, 'Delete polygon vertex');
 		selectedVertex = null;
 		syncDrawing();

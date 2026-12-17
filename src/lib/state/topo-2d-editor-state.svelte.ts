@@ -206,7 +206,7 @@ export function createTopo2DEditorState({
 	topo?: Partial<Topo2DEditorDocument>;
 } = {}) {
 	const initialUi = createInitialTopo2DEditorUi();
-	const state = $state({
+	const state: EditorData = $state({
 		topo: createInitialTopo(topo ? clone(topo) : undefined),
 		ui: initialUi,
 		interaction: null,
@@ -214,16 +214,15 @@ export function createTopo2DEditorState({
 		clipboard: [],
 		viewport: { baseWidth: 1, baseHeight: 1, transform: null },
 		history: { entries: [], index: -1, savedSnapshot: null },
-		selection: new Set(),
-		selectedRoutePoints: new Set(),
-		selectedItems: new Set(),
+		selection: new Set<string>(),
+		selectedRoutePoints: new Set<string>(),
+		selectedItems: new Set<string>(),
 		selectedSymbolInstance: null,
 		selectedImageInstance: null,
 		hasPendingChanges: false,
 		transient: createTransientState(),
-		clustering: createInitialClustering(),
-		...createActions()
-	}) as EditorData & ReturnType<typeof createActions>;
+		clustering: createInitialClustering()
+	});
 	const readTopo = () => state.topo;
 	const writeTopo = (next: Topo2DEditorDocument) => {
 		state.topo = next;
@@ -723,7 +722,7 @@ export function createTopo2DEditorState({
 						: route;
 			if (!path) return false;
 			// Drawing an existing pitch or variant can temporarily leave it with just one point.
-			path.points2D = [...(path.points2D || []), [point.x, point.y]] as NonNullable<
+			path.points2D = [...(path.points2D || []), [point.x, point.y]] as unknown as NonNullable<
 				Route['points2D']
 			>;
 			return path;
@@ -762,16 +761,17 @@ export function createTopo2DEditorState({
 		});
 	}
 	function createInteractionActions() {
+		const endInteraction = () => {
+			const done = state.interaction;
+			state.interaction = null;
+			return done;
+		};
 		return {
 			startInteraction: (interaction: Topo2DInteraction) => {
 				state.interaction = interaction;
 			},
-			endInteraction: () => {
-				const done = state.interaction;
-				state.interaction = null;
-				return done;
-			},
-			cancelInteraction: () => state.endInteraction()
+			endInteraction,
+			cancelInteraction: () => endInteraction()
 		};
 	}
 	function createActions() {
@@ -1390,7 +1390,7 @@ export function createTopo2DEditorState({
 						Math.abs(entry.position2D[0] - point.x) < tolerance &&
 						Math.abs(entry.position2D[1] - point.y) < tolerance
 				);
-				return item ? state.removeFixpoint(item.id) : false;
+				return item ? removeItem('fixPoints', item.id, 'Remove fixpoint') : false;
 			},
 			updateTopoField,
 			moveSelectedItems: (move: Point) =>
@@ -1431,7 +1431,7 @@ export function createTopo2DEditorState({
 			commitRouteDraft: (item: Route | null = null, mode = 'route') => {
 				const draft = state.drafts[mode === 'multipitch' ? 'multipitch' : 'route'];
 				if (draft.points.length < 2) return false;
-				const result = item ? state.addRoute(item) : clone(draft);
+				const result = item ? collectionMethod('routes', item, 'Add route') : clone(draft);
 				state.drafts.route = createDrafts().route;
 				state.drafts.multipitch = createDrafts().multipitch;
 				updatePendingChanges();
@@ -1448,9 +1448,11 @@ export function createTopo2DEditorState({
 				state.drafts.outline.points = clone(points);
 				updatePendingChanges();
 			},
-			commitOutlineDraft: (item = null) => {
+			commitOutlineDraft: (item: OutlineDraft | null = null) => {
 				if (!state.drafts.outline.points.length) return false;
-				const result = item ? state.addOutline(item) : clone(state.drafts.outline);
+				const result = item
+					? collectionMethod('outlines', item, 'Add outline')
+					: clone(state.drafts.outline);
 				state.drafts.outline = createDrafts().outline;
 				updatePendingChanges();
 				return result;
@@ -1509,5 +1511,5 @@ export function createTopo2DEditorState({
 		};
 	}
 	state.history.savedSnapshot = snapshot();
-	return state;
+	return Object.assign(state, createActions());
 }

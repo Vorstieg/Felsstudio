@@ -59,7 +59,7 @@ export function renderTextLabelsLayer({
 	previewMode = false
 }: RenderTextLabelsInput): void {
 	const textLayerState = layerStates?.text ?? { visible: true, locked: false };
-	layers.text.style('display', textLayerState.visible ? null : 'none');
+	layers.text.style('display', textLayerState.visible ? '' : 'none');
 	if (!textLayerState.visible) return;
 	const canInteract =
 		!previewMode && !textLayerState.locked && ['select', 'text', 'eraser'].includes(activeTool);

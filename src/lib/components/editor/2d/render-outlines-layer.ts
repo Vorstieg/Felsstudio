@@ -48,7 +48,7 @@ export function renderOutlinesLayer({
 	const outlineEditTool = editTools?.outline;
 	const outlineLayerState = layerStates?.outlines ?? { visible: true, locked: false };
 	const outlinesLayer = layers.outlines;
-	outlinesLayer.style('display', outlineLayerState.visible ? null : 'none');
+	outlinesLayer.style('display', outlineLayerState.visible ? '' : 'none');
 	if (!outlineLayerState.visible) return;
 	const outlines = topo.outlines;
 	const canInteract =

@@ -1,4 +1,4 @@
-import { select } from 'd3-selection';
+import { select, type BaseType, type Selection } from 'd3-selection';
 import { getOverlayImageMetrics } from '@vorstieg/topo-renderer';
 import type { TopoOverlayImage } from '$lib/state/topo-2d-editor-initial-state.ts';
 import type {
@@ -70,7 +70,7 @@ export function renderImagesLayer({
 	const aboveImages = allImages.filter((img) => img.placement !== 'behind');
 
 	const renderBucket = (layer: TopoLayer, bucket: TopoOverlayImage[]) => {
-		layer.style('display', imageLayerState.visible ? null : 'none');
+		layer.style('display', imageLayerState.visible ? '' : 'none');
 		if (!imageLayerState.visible) return;
 
 		const invZoom = 1 / Math.max(0.65, Math.min(10, Number(zoomScale) || 1));
@@ -239,7 +239,10 @@ export function renderImagesLayer({
 				.attr('y2', boxY - stalkLen)
 				.style('pointer-events', 'none');
 
-			const bindGizmo = (sel: ReturnType<typeof group.selectAll>, action: ImageAction) =>
+			const bindGizmo = <T extends BaseType>(
+				sel: Selection<T, TopoOverlayImage, SVGGElement, TopoOverlayImage>,
+				action: ImageAction
+			) =>
 				sel
 					.on('mousedown', (event) => startImageAction(event as MouseEvent, img, action))
 					.on('touchstart', (event) => {
