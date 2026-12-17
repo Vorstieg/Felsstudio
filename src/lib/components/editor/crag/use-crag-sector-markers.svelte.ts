@@ -7,6 +7,7 @@ import type { CragSelection } from './crag-route-types.ts';
 type SectorMarkerOptions = {
 	state: CragEditorSession;
 	getMap: () => Map | null | undefined;
+	getActiveTool?: () => string;
 	getSelection: () => CragSelection | null;
 	selectObject: (selection: CragSelection | null) => void;
 	setActiveTab: (tab: string) => void;
@@ -16,12 +17,23 @@ type SectorMarkerOptions = {
 export function useCragSectorMarkers({
 	state,
 	getMap,
+	getActiveTool,
 	getSelection,
 	selectObject,
 	setActiveTab,
 	onEditGeometry
 }: SectorMarkerOptions) {
 	let markers: Marker[] = [];
+	const isSelectTool = () => (getActiveTool ? getActiveTool() === 'select' : true);
+
+	function applyInteractivity(element: HTMLElement) {
+		const interactive = isSelectTool();
+		element.classList.toggle('pointer-events-none', !interactive);
+	}
+
+	function syncInteractivity() {
+		for (const item of markers) applyInteractivity(item.getElement());
+	}
 
 	function sync() {
 		const map = getMap();
@@ -38,9 +50,11 @@ export function useCragSectorMarkers({
 			const path = state.getWorkspaceEntryPath(node);
 			const selection = getSelection();
 			element.className = `sector-marker ${selection?.type === 'entry' && selection.key === path ? 'is-selected' : ''}`;
+			applyInteractivity(element);
 			element.title = sector.name || sector.id || 'Sector';
 			element.innerHTML = `<span>${sector.id || 'S'}</span>`;
 			element.addEventListener('click', (event) => {
+				if (!isSelectTool()) return;
 				event.stopPropagation();
 				selectObject({ type: 'entry', key: path });
 				setActiveTab('info');
@@ -57,5 +71,5 @@ export function useCragSectorMarkers({
 		markers = [];
 	}
 
-	return { sync, cleanup };
+	return { sync, syncInteractivity, cleanup };
 }

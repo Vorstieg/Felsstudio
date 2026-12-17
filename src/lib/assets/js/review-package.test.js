@@ -62,13 +62,28 @@ describe('immutable review archives', () => {
 		node.removedDirectories = ['new-wall/unused'];
 		node.modelSourcePath = 'old-wall/old.glb';
 		node.modelPath = 'new-wall/new.glb';
-		node.dirtyPaths = ['new-wall/new-wall.json'];
+		node.dirtyPaths = ['new-wall/new-wall.json', 'new-wall/new-wall-topo.json'];
+		draft.media[node.clientId] = {
+			background: new Blob(['bg'], { type: 'image/png' }),
+			crops: {},
+			customIcons: { 'star-1': new Blob(['<svg/>'], { type: 'image/svg+xml' }) },
+			overlayImages: { 'inset-1': new Blob(['img'], { type: 'image/webp' }) }
+		};
 		const before = structuredClone(draft);
 		const actions = await reviewActions(draft);
 		expect(actions).toContainEqual({ action: 'move', path: 'old-wall', destination: 'new-wall' });
 		expect(actions).toContainEqual({ action: 'delete', path: 'new-wall/obsolete.json' });
 		expect(actions).toContainEqual({ action: 'delete', path: 'new-wall/unused' });
 		expect(actions).toContainEqual({ action: 'write', path: 'new-wall/new-wall.json' });
+		expect(actions).toContainEqual({ action: 'write', path: 'new-wall/new-wall-background.png' });
+		expect(actions).toContainEqual({
+			action: 'write',
+			path: 'new-wall/new-wall-icon-star-1.svg'
+		});
+		expect(actions).toContainEqual({
+			action: 'write',
+			path: 'new-wall/new-wall-overlay-inset-1.webp'
+		});
 		expect(draft).toEqual(before);
 	});
 	it('rejects unplaced drafts, invalid paths, hierarchy errors and broken asset references', async () => {

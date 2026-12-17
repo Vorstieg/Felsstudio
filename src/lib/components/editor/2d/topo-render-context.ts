@@ -29,6 +29,12 @@ export type EditTools = {
 };
 export type DraftTools = { route: RouteTool; multipitch: RouteTool };
 
+import type { Topo2DLayers } from '$lib/state/topo-2d-editor-initial-state.ts';
+import type {
+	InteractionPoint,
+	SelectionSnapshot
+} from '$lib/state/topo-2d-editor-interactions.ts';
+
 export type TopoRenderContext = {
 	svg: Selection<SVGSVGElement, unknown, null, undefined>;
 	layers: TopoLayerStack;
@@ -52,6 +58,10 @@ export type TopoRenderContext = {
 	onObjectClick: ObjectInteractions['objectClick'];
 	onTextMouseDown: ObjectInteractions['textMouseDown'];
 	hideControlPoints: boolean;
+	backgroundOpacity?: number;
+	previewMode?: boolean;
+	layerStates?: Topo2DLayers;
+	zoomScale?: number;
 };
 
 export type RenderTopo2DInput = {
@@ -72,4 +82,5 @@ export type RenderTopo2DInput = {
 	onObjectMouseDown: ObjectInteractions['objectMouseDown'];
 	onObjectClick: ObjectInteractions['objectClick'];
 	onTextMouseDown: ObjectInteractions['textMouseDown'];
+	beginSelectionMove?: (mouse: InteractionPoint) => SelectionSnapshot;
 };

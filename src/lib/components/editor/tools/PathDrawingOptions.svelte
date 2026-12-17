@@ -8,6 +8,7 @@
 		gridSizeStep?: number;
 		curveEnabled?: boolean;
 		curveTension?: number;
+		curveLabel?: string | null;
 		onToggleSnapToGrid?: () => void;
 		onGridSizeChange?: (_value: string) => void;
 		onCurveEnabledChange?: (_enabled: boolean) => void;
@@ -22,6 +23,7 @@
 		gridSizeStep = 0.001,
 		curveEnabled = false,
 		curveTension = 0.5,
+		curveLabel = null,
 		onToggleSnapToGrid = () => {
 		},
 		onGridSizeChange = () => {
@@ -46,7 +48,7 @@
 	                                                 class="h-7 w-20 rounded-sm border border-black/15 bg-white px-2 text-xs" /></label>{/if}{/if}
 	<label class="flex items-center gap-2 text-xs font-medium text-warm-gray-600"><input type="checkbox"
 	                                                                                     checked={curveEnabled}
-	                                                                                     onchange={(event) => onCurveEnabledChange(event.currentTarget.checked)} /><span>{$_('ui.curved_outline')}</span></label>
+	                                                                                     onchange={(event) => onCurveEnabledChange(event.currentTarget.checked)} /><span>{curveLabel || $_('ui.curved_outline')}</span></label>
 	{#if curveEnabled}<label class="flex items-center gap-2 text-xs font-medium text-warm-gray-600"><span
 		class="w-20">{$_('ui.curve_amount')}</span><input type="range" min="0" max="1" step="0.05" value={curveTension}
 	                                                    oninput={(event) => onCurveTensionChange(event.currentTarget.value)}

@@ -6,11 +6,39 @@ export function renderBackgroundLayer({
 	layers,
 	topo,
 	baseWidth,
-	baseHeight
-}: Pick<TopoRenderContext, 'svg' | 'layers' | 'topo' | 'baseWidth' | 'baseHeight'>): void {
+	baseHeight,
+	backgroundOpacity = 1,
+	previewMode = false,
+	layerStates
+}: Pick<
+	TopoRenderContext,
+	| 'svg'
+	| 'layers'
+	| 'topo'
+	| 'baseWidth'
+	| 'baseHeight'
+	| 'backgroundOpacity'
+	| 'previewMode'
+	| 'layerStates'
+>): void {
 	const layer = layers.background;
-	const image = typeof topo.image2D === 'string' ? topo.image2D : null;
+	const bgVisible = layerStates?.background?.visible ?? true;
+	const image = bgVisible && typeof topo.image2D === 'string' ? topo.image2D : null;
 	const fit = topo.backgroundFit === 'cover' ? 'slice' : 'meet';
+	const opacity = Math.max(0, Math.min(1, Number(backgroundOpacity ?? 1)));
+
+	layer
+		.selectAll<SVGRectElement, number>('rect.blank-bg')
+		.data([1])
+		.join(
+			(enter) => enter.append('rect').attr('class', 'blank-bg'),
+			(update) => update,
+			(exit) => exit.remove()
+		)
+		.attr('width', baseWidth)
+		.attr('height', baseHeight)
+		.attr('fill', previewMode ? '#ffffff' : '#f9fafb');
+
 	layer
 		.selectAll<SVGImageElement, string>('image.bg-image')
 		.data(image ? [image] : [])
@@ -24,23 +52,13 @@ export function renderBackgroundLayer({
 		.attr('y', 0)
 		.attr('width', baseWidth)
 		.attr('height', baseHeight)
+		.attr('opacity', opacity)
 		// The image is a background asset, not the coordinate system. Never stretch it
 		// to a new canvas aspect ratio because that would mislead annotation placement.
 		.attr('preserveAspectRatio', `xMidYMid ${fit}`);
 
-	layer
-		.selectAll<SVGRectElement, number>('rect.blank-bg')
-		.data(image ? [] : [1])
-		.join(
-			(enter) => enter.append('rect').attr('class', 'blank-bg'),
-			(update) => update,
-			(exit) => exit.remove()
-		)
-		.attr('width', baseWidth)
-		.attr('height', baseHeight)
-		.attr('fill', '#f9fafb');
-
-	if (!image) {
+	const showGrid = !image && !previewMode;
+	if (showGrid) {
 		let defs = svg.select<SVGDefsElement>('defs');
 		if (defs.empty()) defs = svg.append('defs');
 		if (defs.select('#grid-pattern').empty()) {
@@ -60,7 +78,7 @@ export function renderBackgroundLayer({
 
 	layer
 		.selectAll<SVGRectElement, number>('rect.grid-bg')
-		.data(image ? [] : [1])
+		.data(showGrid ? [1] : [])
 		.join(
 			(enter) => enter.append('rect').attr('class', 'grid-bg'),
 			(update) => update,

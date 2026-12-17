@@ -9,7 +9,10 @@ import type { TopoDrawingTarget } from '$lib/state/topo-drawing-target.ts';
 import type { EditablePath } from './editable-path.ts';
 
 type SelectionSnapshotOptions = {
-	getTopo: () => Pick<Topo2DEditorDocument, 'routes' | 'fixPoints' | 'textLabels'>;
+	getTopo: () => Pick<
+		Topo2DEditorDocument,
+		'routes' | 'fixPoints' | 'textLabels' | 'overlayImages'
+	>;
 	selectedItems: ReadonlySet<string>;
 	drawingTarget?: TopoDrawingTarget | null;
 	getEditablePath: (target: EditablePathTarget) => EditablePath | null;
@@ -27,6 +30,7 @@ export function createTopoSelectionSnapshot({
 	const paths: SelectionSnapshot['items']['paths'] = [];
 	const symbols: SelectionSnapshot['items']['symbols'] = [];
 	const texts: SelectionSnapshot['items']['texts'] = [];
+	const images: NonNullable<SelectionSnapshot['items']['images']> = [];
 	const isMultiSelection = selectedItems.size > 1;
 	const addPath = (target: EditablePathTarget) => {
 		const path = getEditablePath(target);
@@ -70,8 +74,11 @@ export function createTopoSelectionSnapshot({
 		} else if (type === 'text') {
 			const label = (getTopo().textLabels || []).find((item) => String(item.id) === id);
 			if (label?.position2D) texts.push({ textId: id, startPos: [...label.position2D] as Point2D });
+		} else if (type === 'image') {
+			const img = (getTopo().overlayImages || []).find((item) => String(item.id) === id);
+			if (img?.position2D) images.push({ imageId: id, startPos: [...img.position2D] as Point2D });
 		}
 	});
 
-	return { items: { paths, symbols, texts }, startMouse };
+	return { items: { paths, symbols, texts, ...(images.length ? { images } : {}) }, startMouse };
 }

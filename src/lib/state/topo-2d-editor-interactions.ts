@@ -27,6 +27,7 @@ export type SelectionSnapshot = {
 		paths: Array<{ target: EditablePathTarget; snapshot: OutlineDraft | Point2D[] }>;
 		symbols: Array<{ symbolId: InteractionId; startPos: Point2D }>;
 		texts: Array<{ textId: InteractionId; startPos: Point2D }>;
+		images?: Array<{ imageId: InteractionId; startPos: Point2D }>;
 	};
 };
 
@@ -60,6 +61,20 @@ export type Topo2DInteraction =
 	| { kind: 'rotate-symbol'; id: InteractionId }
 	| {
 			kind: 'scale-symbol' | 'scale-symbol-x' | 'scale-symbol-y';
+			id: InteractionId;
+			axis: 'x' | 'y' | null;
+			startDist: number;
+			startScale: number;
+	  }
+	| {
+			kind: 'move-image';
+			id: InteractionId;
+			startMouse: InteractionPoint;
+			startPosition: Point2D;
+	  }
+	| { kind: 'rotate-image'; id: InteractionId }
+	| {
+			kind: 'scale-image' | 'scale-image-x' | 'scale-image-y';
 			id: InteractionId;
 			axis: 'x' | 'y' | null;
 			startDist: number;

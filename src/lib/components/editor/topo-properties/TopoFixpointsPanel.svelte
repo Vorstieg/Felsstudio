@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { _ } from 'svelte-i18n';
-	import { topoSymbols } from '@vorstieg/topo-renderer';
+	import { resolveSymbolMeta, topoSymbols } from '@vorstieg/topo-renderer';
 	import { getTopo2DEditorState } from '$lib/state/topo-2d-editor-state.svelte.ts';
 	import { createAiFixpoint } from './topo-properties-utils.ts';
 	import type { TopoCluster } from '$lib/state/clustering-types.ts';
@@ -33,6 +33,15 @@
 
 	function updateFixpointType(point: FixPoint, type: string) {
 		editorState.updateFixpoint(point.id, { type });
+	}
+
+	function symbolIconFor(type: string) {
+		return resolveSymbolMeta(type, topoSymbols, topo.customIcons || [])?.icon || null;
+	}
+
+	function toggleSelectFixpoint(point: FixPoint) {
+		if (ui.selectedFixpointId === point.id) editorState.clearSelection();
+		else editorState.selectObject('symbol', point.id);
 	}
 </script>
 
@@ -174,32 +183,62 @@
 {:else}
 	<div class="grid grid-cols-1 gap-1.5">
 		{#each topo.fixPoints as point, i (point.id)}
+			{@const iconUrl = symbolIconFor(point.type)}
+			{@const isSelected = ui.selectedFixpointId === point.id}
 			<div
 				id={'fixpoint-' + point.id}
-				class={'panel-inner p-2 transition-none flex items-center gap-2 border ' +
-					(ui.selectedFixpointId === point.id ? 'border-creator-blue' : 'border-transparent')}
+				data-testid={'fixpoint-row-' + point.id}
+				class={'panel-inner p-1.5 transition-none flex items-center gap-2 border cursor-pointer ' +
+					(isSelected
+						? 'border-creator-blue bg-creator-blue/5'
+						: 'border-black/10 hover:border-creator-blue/40')}
+				onclick={() => toggleSelectFixpoint(point)}
+				onkeydown={(event) => {
+					if (event.target !== event.currentTarget || !['Enter', ' '].includes(event.key)) return;
+					event.preventDefault();
+					toggleSelectFixpoint(point);
+				}}
+				role="button"
+				tabindex="0"
 			>
 				<div
-					class="w-6 h-6 rounded-sm bg-black/5 flex items-center justify-center text-warm-gray-500 text-micro-data font-bold border border-black/10 shadow-sm"
+					class={`w-7 h-7 shrink-0 rounded-sm flex items-center justify-center border shadow-xs ${
+						isSelected ? 'bg-creator-blue/15 border-creator-blue/40' : 'bg-white border-black/10'
+					}`}
 				>
-					{i + 1}
+					{#if iconUrl}
+						<img src={iconUrl} alt="" class="w-4 h-4 object-contain" />
+					{:else}
+						<span class="text-warm-gray-500 text-micro-data font-bold">{i + 1}</span>
+					{/if}
 				</div>
-				<div class="flex-1">
+				<div class="flex-1 min-w-0">
 					<select
 						value={point.type}
+						onclick={(event) => event.stopPropagation()}
 						onchange={(event) => updateFixpointType(point, event.currentTarget.value)}
-						class="w-full bg-transparent text-body-text font-bold text-near-black outline-none appearance-none"
+						class="w-full bg-transparent text-xs font-semibold text-near-black outline-none appearance-none cursor-pointer"
 					>
 						{#each topoSymbols as symbol}
 							<option value={symbol.id}>{$_(`topo.fixpoints.${symbol.id}`)}</option>
 						{/each}
+						{#if (topo.customIcons || []).length > 0}
+							<optgroup label={$_('ui.custom_icons')}>
+								{#each topo.customIcons || [] as custom}
+									<option value={custom.id}>{custom.name}</option>
+								{/each}
+							</optgroup>
+						{/if}
 					</select>
 				</div>
 				<button
+					type="button"
 					aria-label={$_('editor.remove_fixpoint')}
 					class="text-warm-gray-300 hover:text-rose-600 transition-none w-6 h-6 flex items-center justify-center rounded-sm hover:bg-rose-50"
-					onclick={() => removeFixpoint(point)}
-					><i class="fa-solid fa-trash-can text-[10px]"></i></button
+					onclick={(event) => {
+						event.stopPropagation();
+						removeFixpoint(point);
+					}}><i class="fa-solid fa-trash-can text-[10px]"></i></button
 				>
 			</div>
 		{/each}

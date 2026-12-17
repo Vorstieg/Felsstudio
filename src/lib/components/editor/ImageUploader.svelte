@@ -1,6 +1,11 @@
 <script lang="ts">
 	import { getTopo2DEditorState } from '$lib/state/topo-2d-editor-state.svelte.ts';
-	import type { Topo2DEditorDocument } from '$lib/state/topo-2d-editor-initial-state.ts';
+	import {
+		applyBackgroundImageToEditor,
+		loadImageFileAsDataUrl,
+		rotateImage90
+	} from '$lib/components/editor/2d/background-image-utils.ts';
+	import PhotoCropModal from '$lib/components/editor/2d/PhotoCropModal.svelte';
 	const editorState = getTopo2DEditorState();
 	let topo = $derived(editorState.topo);
 	import { isTouchDevice } from '$lib/assets/js/mobile-utils.ts';
@@ -10,6 +15,8 @@
 	let cameraInput = $state<HTMLInputElement | null>(null);
 	let urlInput = $state('');
 	let showUrlInput = $state(false);
+	let showCropModal = $state(false);
+	let rotating = $state(false);
 	let isDragging = $state(false);
 	let hasEstablishedCanvas = $state(false);
 	$effect(() => {
@@ -21,32 +28,24 @@
 	 * redefine it, otherwise every existing route and outline appears stretched.
 	 */
 	function setBackgroundImage(imageData: string, imageAspectRatio: number) {
-		const update = (document: Topo2DEditorDocument) => {
-			const hasCanvasAspectRatio =
-				typeof editorState.ui.canvasAspectRatio === 'number' &&
-				Number.isFinite(editorState.ui.canvasAspectRatio) &&
-				editorState.ui.canvasAspectRatio > 0;
-			const hasBackground = Boolean(document.image2D);
-			const hasAnnotations = [
-				document.routes,
-				document.outlines,
-				document.fixPoints,
-				document.textLabels
-			].some((items) => Array.isArray(items) && items.length > 0);
-
-			if ((!hasBackground && !hasAnnotations && !hasEstablishedCanvas) || !hasCanvasAspectRatio) {
-				// A first image may define a blank topo's canvas.
-				editorState.ui.canvasAspectRatio = imageAspectRatio;
-			}
-
-			// imageAspectRatio is the canonical persisted canvas ratio.
-			document.imageAspectRatio = imageAspectRatio;
-			if (!document.backgroundFit) document.backgroundFit = 'contain';
-			document.image2D = imageData;
-			return true;
-		};
-		editorState.commit($_('editor.update_background_image'), update);
+		applyBackgroundImageToEditor(editorState, imageData, imageAspectRatio, {
+			hasEstablishedCanvas,
+			commitLabel: $_('editor.update_background_image')
+		});
 		hasEstablishedCanvas = true;
+	}
+
+	async function handleQuickRotate(degrees: 90 | -90) {
+		if (typeof topo.image2D !== 'string' || !topo.image2D || rotating) return;
+		rotating = true;
+		try {
+			const rotated = await rotateImage90(topo.image2D, degrees);
+			setBackgroundImage(rotated.dataUrl, rotated.aspectRatio);
+		} catch (err) {
+			alert($_('ui.image_load_error') + (err instanceof Error ? `: ${err.message}` : ''));
+		} finally {
+			rotating = false;
+		}
 	}
 
 	function handleFileSelect(event: Event & { currentTarget: HTMLInputElement }) {
@@ -61,18 +60,13 @@
 			alert($_('ui.select_image_file'));
 			return;
 		}
-
-		const reader = new FileReader();
-		reader.onload = () => {
-			if (typeof reader.result !== 'string') return;
-			const imageData = reader.result;
-			const img = new Image();
-			img.onload = () => {
-				setBackgroundImage(imageData, img.width / img.height);
-			};
-			img.src = imageData;
-		};
-		reader.readAsDataURL(file);
+		void loadImageFileAsDataUrl(file)
+			.then(({ dataUrl, aspectRatio }) => {
+				setBackgroundImage(dataUrl, aspectRatio);
+			})
+			.catch(() => {
+				alert($_('ui.image_load_error'));
+			});
 	}
 
 	function handleUrlLoad() {
@@ -202,7 +196,80 @@
 				>
 			</div>
 		</div>
-		<div class="mt-2 space-y-1.5">
+		<div class="mt-2 space-y-2">
+			<div class="space-y-1 rounded-sm border border-black/10 bg-warm-white px-2 py-1.5">
+				<div class="flex items-center justify-between gap-2">
+					<label for="background-opacity" class="text-micro-data font-semibold text-warm-gray-600">
+						{$_('ui.photo_opacity')}
+					</label>
+					<div class="flex items-center gap-1.5">
+						<span class="font-mono text-[10px] text-warm-gray-500">
+							{Math.round((editorState.ui.backgroundOpacity ?? 1) * 100)}%
+						</span>
+						<button
+							type="button"
+							data-testid="background-visibility-toggle"
+							onclick={() => editorState.toggleLayerVisible('background')}
+							title={editorState.ui.layers.background.visible
+								? $_('ui.hide_photo')
+								: $_('ui.show_photo')}
+							class={`rounded-sm border px-1.5 py-0.5 text-[10px] font-semibold transition-none ${
+								editorState.ui.layers.background.visible
+									? 'border-black/15 bg-white text-warm-gray-600 hover:text-near-black'
+									: 'border-creator-blue/30 bg-creator-blue/10 text-creator-blue'
+							}`}
+						>
+							<i
+								class={`fa-solid ${editorState.ui.layers.background.visible ? 'fa-eye' : 'fa-eye-slash'} mr-1`}
+							></i>
+							{editorState.ui.layers.background.visible ? $_('ui.visible') : $_('ui.hidden')}
+						</button>
+					</div>
+				</div>
+				<input
+					id="background-opacity"
+					data-testid="background-opacity-slider"
+					type="range"
+					min="0"
+					max="1"
+					step="0.05"
+					value={editorState.ui.backgroundOpacity ?? 1}
+					oninput={(event) =>
+						editorState.setBackgroundOpacity(Number(event.currentTarget.value))}
+					class="w-full accent-creator-blue"
+				/>
+			</div>
+
+			<div class="flex gap-1">
+				<button
+					type="button"
+					class="btn-secondary flex-1 !px-2 !py-1.5 text-xs"
+					disabled={rotating}
+					onclick={() => handleQuickRotate(-90)}
+					title={$_('ui.rotate_left')}
+				>
+					<i class="fa-solid fa-rotate-left mr-1 opacity-60"></i>-90°
+				</button>
+				<button
+					type="button"
+					class="btn-secondary flex-1 !px-2 !py-1.5 text-xs"
+					disabled={rotating}
+					onclick={() => handleQuickRotate(90)}
+					title={$_('ui.rotate_right')}
+				>
+					<i class="fa-solid fa-rotate-right mr-1 opacity-60"></i>+90°
+				</button>
+				<button
+					type="button"
+					data-testid="open-photo-crop"
+					class="btn-secondary flex-1 !px-2 !py-1.5 text-xs"
+					disabled={rotating}
+					onclick={() => (showCropModal = true)}
+				>
+					<i class="fa-solid fa-crop-simple mr-1 opacity-60"></i>{$_('ui.crop')}
+				</button>
+			</div>
+
 			<div class="flex gap-1.5">
 				<button class="btn-secondary flex-1" onclick={() => fileInput?.click()}>
 					<i class="fa-solid fa-arrow-right-arrow-left mr-2 opacity-60"></i>{$_('ui.replace_image')}
@@ -254,6 +321,16 @@
 			{/if}
 		</div>
 	</div>
+	{#if showCropModal}
+		<PhotoCropModal
+			imageSrc={topo.image2D}
+			onApply={(dataUrl, aspectRatio) => {
+				setBackgroundImage(dataUrl, aspectRatio);
+				showCropModal = false;
+			}}
+			onClose={() => (showCropModal = false)}
+		/>
+	{/if}
 {:else}
 	<div class="panel p-2.5 mb-2 shadow-sm border border-black/15 bg-white">
 		<h4 class="text-ui-label text-near-black mb-2.5">{$_('ui.load_background')}</h4>
@@ -269,7 +346,8 @@
 			aria-label={$_('ui.drag_drop_image')}
 		>
 			<i class="fa-solid fa-image text-2xl text-warm-gray-300 mb-2"></i>
-			<p class="text-micro-data text-warm-gray-500 mb-3">{$_('ui.drag_drop_image')}</p>
+			<p class="text-micro-data text-warm-gray-500 mb-1">{$_('ui.drag_drop_image')}</p>
+			<p class="text-[10px] text-warm-gray-400 mb-3">{$_('ui.paste_image_hint')}</p>
 
 			<div class="flex flex-col gap-1.5">
 				<button class="btn-secondary" onclick={() => fileInput?.click()}>

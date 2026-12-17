@@ -1,15 +1,21 @@
 import { generateId, generateRouteId } from '$lib/assets/js/id-utils.ts';
 import { createGrade } from '$lib/assets/js/topo-utils.ts';
+import { pointsToSmoothSvgPath } from '$lib/assets/js/outline-geometry.ts';
 import type { Path2D, Pitch, Route } from '@vorstieg/fels-types/types';
 import { isLinePath } from '$lib/assets/js/path-geometry.ts';
 import type { createTopo2DEditorState } from '$lib/state/topo-2d-editor-state.svelte.ts';
 import type { InteractionPoint, InteractionId } from '$lib/state/topo-2d-editor-interactions.ts';
 import type { TopoDrawingTarget } from '$lib/state/topo-drawing-target.ts';
 import { snapPointToGrid } from './path-drawing-logic.ts';
+import { computeDeconflictedLabelOffset } from '../2d/route-label-decollision.ts';
 
 type Editor = ReturnType<typeof createTopo2DEditorState>;
 type DrawingTarget = TopoDrawingTarget | null;
-type SnapResult = { point: InteractionPoint; anchorId: InteractionId | null };
+type SnapResult = {
+	point: InteractionPoint;
+	anchorId: InteractionId | null;
+	snappedKind?: 'anchor' | 'vertex' | null;
+};
 type RouteMode = 'route' | 'multipitch' | 'alpine-tour' | 'via-ferrata';
 type Point2D = NonNullable<Route['points2D']>[number];
 const asPath2D = (points: number[][]): Path2D => {
@@ -24,14 +30,20 @@ type RouteToolOptions = {
 type Path = Route | Pitch | NonNullable<Route['variants']>[number];
 type RenderSelection = {
 	remove: () => void;
-	data: (data: number[][][]) => RenderSelection;
+	data: (data: unknown[]) => RenderSelection;
 	join: (tag: string) => RenderSelection;
-	attr: (name: string, value: string | number | ((path: number[][]) => string)) => RenderSelection;
+	attr: (
+		name: string,
+		value: string | number | null | ((item: any, index?: number) => string | number | null)
+	) => RenderSelection;
+	style?: (name: string, value: string) => RenderSelection;
 };
 type RenderLayer = { selectAll: (selector: string) => RenderSelection };
 
 export class RouteTool {
 	draftPoints = $state<number[][]>([]);
+	hoverPoint = $state<InteractionPoint | null>(null);
+	hoverSnapKind = $state<'anchor' | 'vertex' | null>(null);
 	snapToGrid = $state(false);
 	gridSize = $state(0.01);
 	curveEnabled = $state(false);
@@ -133,6 +145,21 @@ export class RouteTool {
 			return;
 		}
 		const route = this.commitDraft(mode, target);
+		if (!route && target && (target.type === 'pitch' || target.type === 'variant')) {
+			const targetRoute = this.findRoute(target.routeId);
+			const targetPath = this.getTargetPath(targetRoute, target);
+			if (targetPath && targetPath.points2D?.length && !targetPath.labelOffset2D) {
+				const offset = computeDeconflictedLabelOffset(
+					targetPath.points2D[0],
+					this.getTopo().routes,
+					{ ...this.state.viewport, exclude: targetPath }
+				);
+				if (offset) {
+					targetPath.labelOffset2D = offset;
+					this.saveHistory();
+				}
+			}
+		}
 		if (mode === 'route' || target?.type === 'variant') {
 			this.setDrawingTarget(null);
 			this.clearSelection();
@@ -217,6 +244,11 @@ export class RouteTool {
 	}
 
 	createPitch(pitchNumber: number, points2D: Path2D): Pitch {
+		const labelOffset2D = computeDeconflictedLabelOffset(
+			points2D[0],
+			this.getTopo().routes,
+			this.state.viewport
+		);
 		return {
 			id: generateId('pitch'),
 			pitchNumber,
@@ -224,7 +256,8 @@ export class RouteTool {
 			points: [],
 			grade: pitchNumber === 1 ? createGrade('5a') : null,
 			lineStyle: '',
-			type: 'pitch'
+			type: 'pitch',
+			...(labelOffset2D ? { labelOffset2D } : {})
 		};
 	}
 
@@ -245,11 +278,23 @@ export class RouteTool {
 				type: 'multi-pitch',
 				pitches: [this.createPitch(1, points2D)]
 			};
+		const labelOffset2D = computeDeconflictedLabelOffset(
+			points2D[0],
+			this.getTopo().routes,
+			this.state.viewport
+		);
+		const withOffset = labelOffset2D ? { labelOffset2D } : {};
 		if (mode === 'alpine-tour')
-			return { ...baseRoute, points2D, hochtourGrade: 'PD', type: 'alpine-tour' };
+			return { ...baseRoute, ...withOffset, points2D, hochtourGrade: 'PD', type: 'alpine-tour' };
 		if (mode === 'via-ferrata')
-			return { ...baseRoute, points2D, viaFerrataGrade: 'K3', type: 'via-ferrata' };
-		return { ...baseRoute, points2D, grade: createGrade('5a'), type: 'sports-climbing' };
+			return { ...baseRoute, ...withOffset, points2D, viaFerrataGrade: 'K3', type: 'via-ferrata' };
+		return {
+			...baseRoute,
+			...withOffset,
+			points2D,
+			grade: createGrade('5a'),
+			type: 'sports-climbing'
+		};
 	}
 
 	onMouseDown(event: { stopPropagation: () => void }, point: InteractionPoint): void {
@@ -257,7 +302,14 @@ export class RouteTool {
 		this.appendPoint(this.mode, point);
 	}
 
-	onMouseMove(): void {}
+	onMouseMove(_event: Event, point: InteractionPoint): void {
+		if (!point) return;
+		const gridOptions = { enabled: this.snapToGrid, gridSize: this.gridSize };
+		const gridPoint = snapPointToGrid(point, gridOptions) || point;
+		const snapped = this.snapPoint(gridPoint);
+		this.hoverPoint = snapped.point;
+		this.hoverSnapKind = snapped.snappedKind ?? (snapped.anchorId != null ? 'anchor' : null);
+	}
 
 	onMouseUp(): void {}
 
@@ -275,11 +327,15 @@ export class RouteTool {
 
 	finalize(): void {
 		this.finish(this.mode);
+		this.hoverPoint = null;
+		this.hoverSnapKind = null;
 	}
 
 	cancel(): void {
 		this.draftPoints = [];
 		this.draftFixPointIds = [];
+		this.hoverPoint = null;
+		this.hoverSnapKind = null;
 	}
 
 	undoLastPoint(): void {
@@ -300,23 +356,107 @@ export class RouteTool {
 		baseWidth: number;
 		baseHeight: number;
 	}): void {
-		const points = activeTool === this.mode ? this.draftPoints : [];
+		const isActive = activeTool === this.mode;
+		const points = isActive ? this.draftPoints : [];
+		const hover = isActive ? this.hoverPoint : null;
+		const snapKind = isActive ? this.hoverSnapKind : null;
 		const layer = layers.current;
 		const previewClass = `current-${this.mode}-path`;
+		const rubberClass = `current-${this.mode}-rubber`;
 		const pointClass = `current-${this.mode}-point`;
-		layer.selectAll(`circle.${pointClass}`).remove();
+		const snapClass = `current-${this.mode}-snap`;
+
+		const toPathD = (pts: number[][]) => {
+			if (pts.length < 2) return '';
+			if (this.curveEnabled && pts.length >= 3) {
+				const pairs = pts.map(([x, y]): [number, number] => [x, y]);
+				const smooth = pointsToSmoothSvgPath(pairs, {
+					tension: this.curveTension,
+					baseWidth,
+					baseHeight
+				});
+				if (smooth) return smooth;
+			}
+			return `M ${pts.map(([x, y]) => `${x * baseWidth},${y * baseHeight}`).join(' L ')}`;
+		};
+
+		// Remove legacy polyline if present
+		layer.selectAll(`polyline.${previewClass}`).remove();
+
+		// Committed draft segments (solid route-red with crisp white halo)
 		layer
-			.selectAll(`polyline.${previewClass}`)
+			.selectAll(`path.${previewClass}-halo`)
 			.data(points.length > 1 ? [points] : [])
-			.join('polyline')
+			.join('path')
+			.attr('class', `${previewClass}-halo`)
+			.attr('fill', 'none')
+			.attr('stroke', 'rgba(255, 255, 255, 0.85)')
+			.attr('stroke-width', 5.5)
+			.attr('stroke-linecap', 'round')
+			.attr('stroke-linejoin', 'round')
+			.attr('d', (path: number[][]) => toPathD(path));
+
+		layer
+			.selectAll(`path.${previewClass}`)
+			.data(points.length > 1 ? [points] : [])
+			.join('path')
 			.attr('class', previewClass)
 			.attr('fill', 'none')
-			.attr('stroke', '#ff00ff')
+			.attr('stroke', '#dc2626')
 			.attr('stroke-width', 3)
 			.attr('stroke-linecap', 'round')
 			.attr('stroke-linejoin', 'round')
-			.attr('points', (path) =>
-				path.map(([x, y]) => `${x * baseWidth},${y * baseHeight}`).join(' ')
+			.attr('d', (path: number[][]) => toPathD(path));
+
+		// Live rubber-band preview from last placed vertex to cursor
+		const rubberSegment =
+			points.length >= 1 && hover ? [points[points.length - 1], [hover.x, hover.y]] : [];
+
+		layer
+			.selectAll(`path.${rubberClass}`)
+			.data(rubberSegment.length > 1 ? [rubberSegment] : [])
+			.join('path')
+			.attr('class', rubberClass)
+			.attr('fill', 'none')
+			.attr('stroke', snapKind ? '#0075de' : '#dc2626')
+			.attr('stroke-opacity', 0.8)
+			.attr('stroke-width', 2.4)
+			.attr('stroke-dasharray', '6 5')
+			.attr('stroke-linecap', 'round')
+			.attr(
+				'd',
+				(path: number[][]) =>
+					`M ${path.map(([x, y]) => `${x * baseWidth},${y * baseHeight}`).join(' L ')}`
 			);
+
+		// Placed draft vertices (including visible 1st click dot)
+		layer
+			.selectAll(`circle.${pointClass}`)
+			.data(points)
+			.join('circle')
+			.attr('class', pointClass)
+			.attr('cx', (pt: number[]) => pt[0] * baseWidth)
+			.attr('cy', (pt: number[]) => pt[1] * baseHeight)
+			.attr('r', (_pt: number[], index?: number) => (index === 0 ? 5.5 : 4))
+			.attr('fill', (_pt: number[], index?: number) => (index === 0 ? '#0075de' : '#ffffff'))
+			.attr('stroke', (_pt: number[], index?: number) => (index === 0 ? '#ffffff' : '#dc2626'))
+			.attr('stroke-width', 2);
+
+		// Snap target halo around belay anchor or existing route vertex
+		const snapData = hover && snapKind ? [{ x: hover.x, y: hover.y, kind: snapKind }] : [];
+		layer
+			.selectAll(`circle.${snapClass}`)
+			.data(snapData)
+			.join('circle')
+			.attr('class', snapClass)
+			.attr('cx', (item: { x: number }) => item.x * baseWidth)
+			.attr('cy', (item: { y: number }) => item.y * baseHeight)
+			.attr('r', (item: { kind: string }) => (item.kind === 'anchor' ? 14 : 10))
+			.attr('fill', (item: { kind: string }) =>
+				item.kind === 'anchor' ? 'rgba(0, 117, 222, 0.14)' : 'rgba(42, 157, 153, 0.16)'
+			)
+			.attr('stroke', (item: { kind: string }) => (item.kind === 'anchor' ? '#0075de' : '#2a9d99'))
+			.attr('stroke-width', 2)
+			.attr('stroke-dasharray', '4 3');
 	}
 }

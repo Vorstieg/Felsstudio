@@ -15,6 +15,12 @@ type SelectionTopo = {
 	outlines: OutlineDraft[];
 	fixPoints?: Array<{ id: EntityId; position2D?: Point2D }>;
 	textLabels?: Array<{ id: EntityId; position2D?: Point2D }>;
+	overlayImages?: Array<{
+		id: EntityId;
+		position2D?: Point2D;
+		visible?: boolean;
+		locked?: boolean;
+	}>;
 };
 
 export type SelectionPoint = { x: number; y: number };
@@ -27,7 +33,10 @@ export type SelectionRegion = {
 	bottom: number;
 	containsOnly: boolean;
 };
-export type SelectionItem = { type: 'route' | 'outline' | 'symbol' | 'text'; id: EntityId };
+export type SelectionItem = {
+	type: 'route' | 'outline' | 'symbol' | 'text' | 'image';
+	id: EntityId;
+};
 export type RoutePointSelection = {
 	routeId: EntityId;
 	pitchId: EntityId | null;
@@ -115,6 +124,10 @@ export function getRegionSelection(
 	});
 	(topo.textLabels || []).forEach((label) => {
 		if (label.position2D && isInside(label.position2D, region)) add('text', label.id);
+	});
+	(topo.overlayImages || []).forEach((img) => {
+		if (img.visible !== false && !img.locked && img.position2D && isInside(img.position2D, region))
+			add('image', img.id);
 	});
 	return selected;
 }

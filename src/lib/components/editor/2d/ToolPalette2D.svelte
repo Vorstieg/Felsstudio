@@ -42,14 +42,15 @@
 	}
 
 	let tools = $derived([
-		{ id: 'select', icon: 'fa-arrow-pointer', label: $_('ui.select'), hasOptions: true },
-		{ id: 'route', icon: 'fa-route', label: $_('ui.route'), hasOptions: true },
-		{ id: 'multipitch', icon: 'fa-timeline', label: $_('ui.multipitch'), hasOptions: true },
-		{ id: 'outline', icon: 'fa-draw-polygon', label: $_('ui.outline'), hasOptions: true },
+		{ id: 'select', icon: 'fa-arrow-pointer', label: $_('ui.select'), title: `${$_('ui.select')} (V)`, hasOptions: true },
+		{ id: 'route', icon: 'fa-route', label: $_('ui.route'), title: `${$_('ui.route')} (R)`, hasOptions: true },
+		{ id: 'multipitch', icon: 'fa-timeline', label: $_('ui.multipitch'), title: `${$_('ui.multipitch')} (M)`, hasOptions: true },
+		{ id: 'outline', icon: 'fa-draw-polygon', label: $_('ui.outline'), title: `${$_('ui.outline')} (O)`, hasOptions: true },
 		{
 			id: 'fixpoint',
 			icon: 'fa-circle-dot',
 			label: $_('ui.fixpoints'),
+			title: `${$_('ui.fixpoints')} (F)`,
 			hasOptions: true,
 			onSelect: (context: { isActive: boolean }) => selectSymbolTool(fixpoints, context)
 		},
@@ -57,11 +58,12 @@
 			id: 'symbol',
 			icon: 'fa-icons',
 			label: $_('ui.symbol'),
+			title: `${$_('ui.symbol')} (S)`,
 			hasOptions: true,
 			onSelect: (context: { isActive: boolean }) => selectSymbolTool(features, context)
 		},
-		{ id: 'text', icon: 'fa-font', label: $_('ui.text'), hasOptions: true },
-		{ id: 'eraser', icon: 'fa-eraser', label: $_('ui.delete') }
+		{ id: 'text', icon: 'fa-font', label: $_('ui.text'), title: `${$_('ui.text')} (T)`, hasOptions: true },
+		{ id: 'eraser', icon: 'fa-eraser', label: $_('ui.delete'), title: `${$_('ui.delete')} (E)` }
 	]);
 </script>
 

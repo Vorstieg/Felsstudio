@@ -6,6 +6,11 @@ import type { SharedDraft } from '$lib/state/shared-draft';
 import { workspaceNodes } from '$lib/state/shared-draft';
 import { saveCragWorkspace } from './save-crag-workspace';
 import { workspaceNodeDocumentPaths } from './workspace-paths';
+import {
+	topoBackgroundAssetPath,
+	topoCustomIconAssetPath,
+	topoOverlayImageAssetPath
+} from './topo-asset-paths';
 import { validateWorkspaceHierarchy } from '$lib/state/crag-session.svelte';
 
 export type ReviewAction = {
@@ -47,16 +52,32 @@ export async function reviewActions(draft: SharedDraft): Promise<ReviewAction[]>
 	});
 	for (const node of workspaceNodes(draft.workspace)) {
 		const paths = workspaceNodeDocumentPaths(node);
+		const media = draft.media[node.clientId!];
+		const normalizedTopoPath = paths.topo.replace(/^\/+/, '');
+		const topoDirty = node.dirtyPaths.some(
+			(dirtyPath) => dirtyPath.replace(/^\/+/, '') === normalizedTopoPath
+		);
 		if (draft.contexts[node.clientId!]?.glbBlob)
 			actions.push({ action: 'write', path: node.modelPath || paths.model });
-		if (draft.media[node.clientId!]?.background && node.dirtyPaths.includes(paths.topo)) {
-			const type = draft.media[node.clientId!].background!.type;
-			const extension =
-				({ 'image/jpeg': 'jpg', 'image/webp': 'webp' } as Record<string, string>)[type] || 'png';
-			actions.push({
-				action: 'write',
-				path: paths.topo.replace(/-topo\.json$/, `-background.${extension}`)
-			});
+		if (topoDirty && media) {
+			if (media.background) {
+				actions.push({
+					action: 'write',
+					path: topoBackgroundAssetPath(paths.topo, media.background.type)
+				});
+			}
+			for (const [id, blob] of Object.entries(media.customIcons || {})) {
+				actions.push({
+					action: 'write',
+					path: topoCustomIconAssetPath(paths.topo, id, blob.type)
+				});
+			}
+			for (const [id, blob] of Object.entries(media.overlayImages || {})) {
+				actions.push({
+					action: 'write',
+					path: topoOverlayImageAssetPath(paths.topo, id, blob.type)
+				});
+			}
 		}
 	}
 	for (const action of actions) {

@@ -296,35 +296,41 @@
 			<span>{$_('editor.suggesting_from_location')}</span>
 		</p>
 	{:else if autoSuggested && normalizePath(autoSuggested.parentPath) === parentPath}
-		<p class="flex flex-wrap items-center gap-1.5 text-micro-data text-warm-gray-500">
+		<p
+			class="flex flex-wrap items-center gap-1.5 text-micro-data text-warm-gray-500"
+			title={autoSuggested.parentPath}
+		>
 			<span
 				class="inline-flex items-center gap-1 rounded-sm bg-creator-blue/10 px-1.5 py-0.5 text-[10px] font-semibold text-creator-blue"
 			>
 				<i class="fa-solid fa-location-dot text-[9px]" aria-hidden="true"></i>
 				{$_('editor.suggested_from_location')}
 			</span>
-			<span class="truncate">{autoSuggested.label}</span>
+			<span class="break-words">{autoSuggested.label}</span>
 		</p>
 	{:else if canApplyTopSuggestion && topSuggestion}
 		<div
-			class="flex items-center justify-between gap-2 rounded-sm border border-creator-blue/20 bg-creator-blue/5 px-2 py-1.5"
+			class="space-y-1 rounded-sm border border-creator-blue/20 bg-creator-blue/5 px-2 py-1.5"
 		>
-			<div class="min-w-0 flex-1">
-				<p class="text-[10px] font-semibold text-near-black truncate">
+			<div class="flex items-start justify-between gap-2">
+				<p class="min-w-0 flex-1 text-[10px] leading-snug font-semibold text-near-black break-words">
 					<i class="fa-solid fa-location-dot mr-1 text-creator-blue" aria-hidden="true"></i>
 					{topSuggestion.label}
 				</p>
-				<p class="font-mono text-[10px] text-warm-gray-500 truncate">
-					{topSuggestion.parentPath}
-				</p>
+				<button
+					type="button"
+					onclick={() => applySuggestedParent(topSuggestion, { manual: true })}
+					class="shrink-0 rounded-sm border border-creator-blue/30 bg-white px-2 py-1 text-[10px] font-bold whitespace-nowrap text-creator-blue hover:bg-creator-blue hover:text-white"
+				>
+					{$_('editor.apply_location_suggestion')}
+				</button>
 			</div>
-			<button
-				type="button"
-				onclick={() => applySuggestedParent(topSuggestion, { manual: true })}
-				class="shrink-0 rounded-sm border border-creator-blue/30 bg-white px-2 py-1 text-[10px] font-bold whitespace-nowrap text-creator-blue hover:bg-creator-blue hover:text-white"
+			<p
+				class="font-mono text-[10px] leading-snug text-warm-gray-500 break-words"
+				title={topSuggestion.parentPath}
 			>
-				{$_('editor.apply_location_suggestion')}
-			</button>
+				{#each getBreadcrumbParts(topSuggestion.parentPath) as part, i}{#if i > 0}/<wbr />{/if}{part}{/each}
+			</p>
 		</div>
 	{/if}
 

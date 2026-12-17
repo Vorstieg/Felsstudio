@@ -267,6 +267,7 @@
 	const sectorMarkers = useCragSectorMarkers({
 		state: cragEditorState,
 		getMap: () => map,
+		getActiveTool: () => activeTool,
 		getSelection: () => selectedObject,
 		selectObject,
 		setActiveTab: (value) => (activeTab = value),
@@ -444,12 +445,15 @@
 		const tool = activeTool;
 		untrack(() => {
 			geometryEditor.syncDrawing();
+			sectorMarkers.syncInteractivity();
 			const currentCenter = getGeometryCenter(activeEntry?.geometry);
 			if (cragMarker) {
 				if (currentCenter && !cragMarkerDragging) cragMarker.setLngLat(currentCenter);
 				cragMarker.setDraggable(tool === 'geometry');
-				cragMarker.getElement().classList.toggle('cursor-grab', tool === 'geometry');
-				cragMarker.getElement().classList.toggle('cursor-pointer', tool !== 'geometry');
+				const markerEl = cragMarker.getElement();
+				markerEl.classList.toggle('cursor-grab', tool === 'geometry');
+				markerEl.classList.toggle('cursor-pointer', tool === 'select');
+				markerEl.classList.toggle('pointer-events-none', tool !== 'select' && tool !== 'geometry');
 			}
 		});
 	});
@@ -510,7 +514,13 @@
 		if (cragMarker) cragMarker.remove();
 		cragMarker = new maplibregl.Marker({
 			element: createIconMarkerElement({
-				className: `crag-marker ${activeTool === 'geometry' ? 'cursor-grab' : 'cursor-pointer'}`,
+				className: `crag-marker ${
+					activeTool === 'geometry'
+						? 'cursor-grab'
+						: activeTool === 'select'
+							? 'cursor-pointer'
+							: 'pointer-events-none'
+				}`,
 				iconUrl: `${base}/icons/sports-climbing.png`,
 				size: getMapMarkerSize(32)
 			}),
@@ -539,11 +549,16 @@
 			}, 0);
 		});
 		cragMarker.getElement().addEventListener('click', (event) => {
-			event.stopPropagation();
 			if (cragMarkerDragged) {
+				event.stopPropagation();
 				cragMarkerDragged = false;
 				return;
 			}
+			if (activeTool !== 'select') {
+				if (activeTool === 'geometry') event.stopPropagation();
+				return;
+			}
+			event.stopPropagation();
 			if (cragEditorState.activeWorkspaceEntryPath)
 				void selectMetadataTarget(cragEditorState.activeWorkspaceEntryPath, {
 					focus: false,

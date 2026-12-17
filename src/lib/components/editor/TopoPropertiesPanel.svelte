@@ -18,13 +18,19 @@
 		drawingTarget?: TopoDrawingTarget | null;
 		activeTool?: string;
 		toolOptionsOpen?: boolean;
+		onExportSvg?: ((_includeBackground: boolean) => void | Promise<void>) | null;
+		onExportPng?: ((_includeBackground: boolean) => void | Promise<void>) | null;
+		onExportPdf?: ((_includeBackground: boolean) => void | Promise<void>) | null;
 	};
 
 	let {
 		showMapModal = $bindable(false),
 		drawingTarget = $bindable(null),
 		activeTool = $bindable('route'),
-		toolOptionsOpen = $bindable(false)
+		toolOptionsOpen = $bindable(false),
+		onExportSvg = null,
+		onExportPng = null,
+		onExportPdf = null
 	}: Props = $props();
 
 	let activeTab = $state('info');
@@ -191,6 +197,9 @@
 					{topoJsonError}
 					onformatjson={formatTopoJson}
 					onapplyjson={applyTopoJson}
+					{onExportSvg}
+					{onExportPng}
+					{onExportPdf}
 				/>
 			{:else if activeTab === 'routes'}
 				<TopoRoutesPanel {routes} bind:drawingTarget bind:activeTool {mobile} />

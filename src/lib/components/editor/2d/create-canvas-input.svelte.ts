@@ -1,6 +1,6 @@
 import { select } from 'd3-selection';
-import { zoom as d3Zoom } from 'd3-zoom';
-import type { ZoomTransform } from 'd3-zoom';
+import { zoom as d3Zoom, zoomIdentity } from 'd3-zoom';
+import type { ZoomBehavior, ZoomTransform } from 'd3-zoom';
 import type { InteractionPoint } from '$lib/state/topo-2d-editor-interactions.ts';
 import { vibrateOnAction } from '$lib/assets/js/mobile-utils.ts';
 
@@ -53,6 +53,9 @@ export function createCanvasInput({
 	let baseHeight = $state(667);
 	let activeTouchId = $state<number | null>(null);
 	let activePointerId = $state<number | null>(null);
+	let spacePanActive = $state(false);
+	let isPanning = $state(false);
+	let zoomBehavior: ZoomBehavior<SVGSVGElement, unknown> | null = null;
 	let emptyTouch: EmptyTouch | null = null;
 	let lastPointerInputEvent: LastPointerEvent | null = null;
 	let removeListeners: (() => void) | null = null;
@@ -113,7 +116,7 @@ export function createCanvasInput({
 		updateDimensions();
 
 		const behavior = d3Zoom<SVGSVGElement, unknown>()
-			.scaleExtent([0.1, 5])
+			.scaleExtent([0.1, 10])
 			.translateExtent([
 				[-baseWidth * 0.5, -baseHeight * 0.5],
 				[baseWidth * 1.5, baseHeight * 1.5]
@@ -129,6 +132,9 @@ export function createCanvasInput({
 			.constrain((nextTransform) => nextTransform)
 			.filter((event) => {
 				if (event.type === 'wheel') return true;
+				if (event.type === 'mousedown') {
+					return event.button === 1 || (event.button === 0 && spacePanActive);
+				}
 				if (event.type.startsWith('touch')) {
 					return (
 						event.touches?.length >= 2 ||
@@ -138,14 +144,21 @@ export function createCanvasInput({
 				return false;
 			})
 			.touchable(() => true)
-			.on('zoom', (event) => updateTransform(event.transform));
+			.on('start', (event) => {
+				if (event.sourceEvent?.type === 'mousedown') isPanning = true;
+			})
+			.on('zoom', (event) => updateTransform(event.transform))
+			.on('end', () => {
+				isPanning = false;
+			});
 
+		zoomBehavior = behavior;
 		select(svg).call(behavior);
 
 		const captureOptions = { passive: false, capture: true };
 		const startedOnEditControl = (event: Event) =>
 			(event.target as Element | null)?.closest?.(
-				'.symbol-group, .text-label-group, .text-composer, .route-container, .route-label, .route-point-hit-area, .route-point-handle, .route-midpoint-hit-area, .route-midpoint, .editable-path-point-hit-area, .editable-path-point-handle, .editable-path-midpoint-hit-area, .editable-path-midpoint, .outline-hit-area, .outline-semantic-hit-area, .gizmo'
+				'.symbol-group, .overlay-image-group, .text-label-group, .text-composer, .route-container, .route-label, .route-point-hit-area, .route-point-handle, .route-midpoint-hit-area, .route-midpoint, .editable-path-point-hit-area, .editable-path-point-handle, .editable-path-midpoint-hit-area, .editable-path-midpoint, .outline-hit-area, .outline-semantic-hit-area, .gizmo'
 			);
 		const markPointerInput = (event: PointerEvent | Touch) => {
 			lastPointerInputEvent = { time: Date.now(), x: event.clientX, y: event.clientY };
@@ -175,14 +188,18 @@ export function createCanvasInput({
 				event.preventDefault();
 				return;
 			}
+			if (event.button === 1 || (event.button === 0 && spacePanActive)) {
+				event.preventDefault();
+				return;
+			}
 			onInput?.down?.(normalizeEvent(event));
 		};
 		const handleMouseMove = (event: MouseEvent) => {
-			if (isCompatibilityMouseEvent(event)) return;
+			if (isCompatibilityMouseEvent(event) || isPanning || spacePanActive) return;
 			onInput?.move?.(normalizeEvent(event));
 		};
 		const handleMouseUp = (event: MouseEvent) => {
-			if (isCompatibilityMouseEvent(event)) return;
+			if (isCompatibilityMouseEvent(event) || isPanning) return;
 			onInput?.up?.(normalizeEvent(event));
 		};
 		const isDirectPointer = (event: PointerEvent) =>
@@ -353,9 +370,23 @@ export function createCanvasInput({
 		updateDimensions();
 	}
 
+	function resetZoom() {
+		if (!svgElement || !zoomBehavior) {
+			transform = { x: 0, y: 0, k: 1 };
+			return;
+		}
+		select(svgElement).call(zoomBehavior.transform, zoomIdentity);
+	}
+
+	function setSpacePanActive(active: boolean) {
+		spacePanActive = Boolean(active);
+		if (!spacePanActive) isPanning = false;
+	}
+
 	function destroy() {
 		removeListeners?.();
 		removeListeners = null;
+		zoomBehavior = null;
 	}
 
 	return {
@@ -371,11 +402,19 @@ export function createCanvasInput({
 		get activeTouchId() {
 			return activeTouchId;
 		},
+		get spacePanActive() {
+			return spacePanActive;
+		},
+		get isPanning() {
+			return isPanning;
+		},
 		setElements,
 		trackTouch,
 		trackPointer,
 		normalizeEvent,
 		refreshDimensions,
+		resetZoom,
+		setSpacePanActive,
 		destroy
 	};
 }

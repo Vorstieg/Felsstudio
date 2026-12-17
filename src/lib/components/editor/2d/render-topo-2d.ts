@@ -1,6 +1,7 @@
 import { select } from 'd3-selection';
 import { buildTopo2DRenderModel } from './topo-2d-render-model.ts';
 import { renderBackgroundLayer } from './render-background-layer.ts';
+import { renderImagesLayer } from './render-images-layer.ts';
 import { renderCurrentLayer } from './render-current-layer.ts';
 import { renderOutlinesLayer } from './render-outlines-layer.ts';
 import { renderRoutesLayer } from './render-routes-layer.ts';
@@ -28,16 +29,23 @@ export function renderTopo2D({
 	basePath,
 	onObjectMouseDown,
 	onObjectClick,
-	onTextMouseDown
+	onTextMouseDown,
+	beginSelectionMove
 }: RenderTopo2DInput): void {
 	if (!svgElement || !gElement) return;
 
 	const svg = select(svgElement);
 	const layers = createTopoLayerStack(gElement);
+	const zoomScale =
+		typeof (canvasInput?.transform as { k?: number } | null)?.k === 'number'
+			? (canvasInput.transform as { k: number }).k
+			: 1;
+	const previewMode = Boolean(editor.ui.previewMode);
+	const layerStates = editor.ui.layers;
 	const renderModel = buildTopo2DRenderModel({
 		topo: editor.topo,
 		isSelected: (type, id) =>
-			editor.isSelected(type as Parameters<typeof editor.isSelected>[0], id),
+			previewMode ? false : editor.isSelected(type as Parameters<typeof editor.isSelected>[0], id),
 		isRoutePointSelected: editor.isRoutePointSelected,
 		selectionSize: editor.selectedItems.size,
 		activeTool: editor.ui.activeTool,
@@ -48,7 +56,9 @@ export function renderTopo2D({
 		baseWidth,
 		baseHeight,
 		currentRoutePoints,
-		currentOutlinePoints
+		currentOutlinePoints,
+		zoomScale,
+		previewMode
 	});
 	const renderContext = {
 		svg,
@@ -65,19 +75,26 @@ export function renderTopo2D({
 		brushPreview,
 		canvasInput,
 		editTools,
-		isSelected: editor.isSelected,
-		selectedSymbolInstance: editor.selectedSymbolInstance,
+		isSelected: previewMode ? () => false : editor.isSelected,
+		selectedSymbolInstance: previewMode ? null : editor.selectedSymbolInstance,
 		textTool,
 		basePath,
 		onObjectMouseDown,
 		onObjectClick,
 		onTextMouseDown,
-		hideControlPoints: ['move-point', 'move-points', 'transform-preset-outline'].includes(
-			editor.interaction?.kind ?? ''
-		)
+		hideControlPoints:
+			previewMode ||
+			['move-point', 'move-points', 'transform-preset-outline'].includes(
+				editor.interaction?.kind ?? ''
+			),
+		backgroundOpacity: editor.ui.backgroundOpacity ?? 1,
+		previewMode,
+		layerStates,
+		zoomScale
 	} satisfies TopoRenderContext;
 
 	renderBackgroundLayer(renderContext);
+	renderImagesLayer({ ...renderContext, editor, beginSelectionMove });
 	renderOutlinesLayer(renderContext);
 	renderRoutesLayer(renderContext);
 	renderCurrentLayer(renderContext);

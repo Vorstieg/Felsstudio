@@ -1,5 +1,5 @@
 import { select } from 'd3-selection';
-import { topoSymbols } from '@vorstieg/topo-renderer';
+import { resolveSymbolMeta, topoSymbols } from '@vorstieg/topo-renderer';
 import type { FixPoint } from '@vorstieg/fels-types/types';
 import type { CanvasInput } from '../2d/create-canvas-input.svelte.ts';
 import type { Selection, BaseType } from 'd3-selection';
@@ -210,8 +210,12 @@ export class SymbolEditTool {
 
 		if (interaction.kind === 'rotate-symbol') {
 			const { x: dx, y: dy } = this.getPointerDelta(symbol, mouse);
+			let angle = (((Math.atan2(dy, dx) * (180 / Math.PI) + 90) % 360) + 360) % 360;
+			if (this.getIsShiftPressed()) {
+				angle = Math.round(angle / 15) * 15;
+			}
 			this.mutateDocument(() => {
-				symbol.rotation2D = (Math.atan2(dy, dx) * (180 / Math.PI) + 90) % 360;
+				symbol.rotation2D = angle;
 			});
 			return true;
 		}
@@ -284,12 +288,12 @@ export class SymbolEditTool {
 			const group = select(nodes[index]);
 			const selected =
 				selectedSymbolInstance?.id === symbol.id || this.isSelected('symbol', symbol.id);
-			const meta = topoSymbols.find((item) => item.id === symbol.type);
+			const meta = resolveSymbolMeta(symbol.type, topoSymbols, this.getTopo().customIcons || []);
 			const baseWidth = meta?.width || 24;
 			const baseHeight = meta?.height || 24;
 			const scale = symbol.scale2D || 1;
-			const scaleX = scale * Number(symbol.scaleX2D || 1);
-			const scaleY = scale * Number(symbol.scaleY2D || 1);
+			const scaleX = Math.abs(scale * Number(symbol.scaleX2D || 1));
+			const scaleY = Math.abs(scale * Number(symbol.scaleY2D || 1));
 			// Selection is the regular way to edit a symbol in the 2D editor.
 			const showTransformControls = selected && (activeTool === this.id || activeTool === 'select');
 			const boxPadding = 5;

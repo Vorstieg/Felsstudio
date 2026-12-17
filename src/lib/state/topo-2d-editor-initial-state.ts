@@ -1,8 +1,20 @@
 import { Vector3 } from 'three';
-import type { FixPoint, FelsTopoDocument, Route, TextLabel } from '@vorstieg/fels-types/types';
+import type {
+	CustomTopoIcon as SchemaCustomTopoIcon,
+	FixPoint,
+	FelsTopoDocument,
+	Route,
+	TextLabel,
+	TopoOverlayImage as SchemaTopoOverlayImage
+} from '@vorstieg/fels-types/types';
 import type { OutlineDraft } from '$lib/assets/js/outline-geometry.ts';
 import type { ClusteringHit, TopoCluster } from './clustering-types.ts';
 import type { TopoDrawingTarget } from './topo-drawing-target.ts';
+
+export type CustomTopoIcon = Required<
+	Pick<SchemaCustomTopoIcon, 'id' | 'name' | 'icon' | 'width' | 'height'>
+>;
+export type TopoOverlayImage = SchemaTopoOverlayImage & { name: string };
 
 export type Topo2DEditorDocument = Pick<
 	FelsTopoDocument,
@@ -12,6 +24,7 @@ export type Topo2DEditorDocument = Pick<
 	| 'image2D'
 	| 'backgroundFit'
 	| 'imageAspectRatio'
+	| 'wallAzimuth'
 	| 'date'
 	| 'updated'
 	| 'author'
@@ -19,11 +32,12 @@ export type Topo2DEditorDocument = Pick<
 	| 'paths'
 > & {
 	backgroundFit?: 'contain' | 'cover';
-	wallAzimuth?: number;
 	routes: Route[];
 	fixPoints: FixPoint[];
 	outlines: OutlineDraft[];
 	textLabels: TextLabel[];
+	customIcons?: CustomTopoIcon[];
+	overlayImages?: TopoOverlayImage[];
 };
 
 export interface Topo2DEditorDrafts {
@@ -49,6 +63,21 @@ export interface Topo2DEditorDrafts {
 	};
 }
 
+export type Topo2DLayerKey = 'background' | 'images' | 'outlines' | 'routes' | 'symbols' | 'text';
+export type Topo2DLayerState = { visible: boolean; locked: boolean };
+export type Topo2DLayers = Record<Topo2DLayerKey, Topo2DLayerState>;
+
+export function createInitialTopo2DLayers(): Topo2DLayers {
+	return {
+		background: { visible: true, locked: false },
+		images: { visible: true, locked: false },
+		outlines: { visible: true, locked: false },
+		routes: { visible: true, locked: false },
+		symbols: { visible: true, locked: false },
+		text: { visible: true, locked: false }
+	};
+}
+
 export interface Topo2DEditorUi {
 	workspace: string | null;
 	editorMode: '2d' | '3d';
@@ -65,6 +94,10 @@ export interface Topo2DEditorUi {
 	selectedSymbol: string;
 	selectedOutlineStyle: string;
 	snapRoutesToAnchors: boolean;
+	snapRoutesToVertices: boolean;
+	backgroundOpacity: number;
+	previewMode: boolean;
+	layers: Topo2DLayers;
 	drawingTarget: TopoDrawingTarget | null;
 	mobileSelectionMode: boolean;
 	isShiftPressed: boolean;
@@ -75,6 +108,7 @@ export interface Topo2DEditorUi {
 	selectedOutlineId: string | number | null;
 	selectedFixpointId: string | number | null;
 	selectedTextLabelId: string | number | null;
+	selectedImageId: string | number | null;
 }
 
 export interface Topo2DEditorClustering {
@@ -217,6 +251,10 @@ export function createInitialTopo2DEditorUi(): Topo2DEditorUi {
 		selectedSymbol: 'bolt',
 		selectedOutlineStyle: 'rock',
 		snapRoutesToAnchors: false,
+		snapRoutesToVertices: true,
+		backgroundOpacity: 1,
+		previewMode: false,
+		layers: createInitialTopo2DLayers(),
 		drawingTarget: null,
 		mobileSelectionMode: false,
 		isShiftPressed: false,
@@ -226,7 +264,8 @@ export function createInitialTopo2DEditorUi(): Topo2DEditorUi {
 		selectedVariantId: null,
 		selectedOutlineId: null,
 		selectedFixpointId: null,
-		selectedTextLabelId: null
+		selectedTextLabelId: null,
+		selectedImageId: null
 	};
 }
 

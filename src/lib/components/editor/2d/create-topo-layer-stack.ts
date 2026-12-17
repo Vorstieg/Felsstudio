@@ -3,7 +3,15 @@ import type { Selection } from 'd3-selection';
 
 export type TopoLayer = Selection<SVGGElement, unknown, null, undefined>;
 export type TopoLayerStack = Record<
-	'background' | 'outlines' | 'routes' | 'current' | 'handles' | 'symbols' | 'text',
+	| 'background'
+	| 'imagesBehind'
+	| 'outlines'
+	| 'routes'
+	| 'current'
+	| 'handles'
+	| 'symbols'
+	| 'imagesAbove'
+	| 'text',
 	TopoLayer
 >;
 
@@ -30,12 +38,14 @@ export function createTopoLayerStack(rootElement: SVGGElement): TopoLayerStack {
 
 	return {
 		background: getOrCreate('background-layer'),
+		imagesBehind: getOrCreate('images-behind-layer', { touchActionNone: true }),
 		outlines: getOrCreate('outlines-layer', { touchActionNone: true }),
 		routes: getOrCreate('routes-layer'),
 		current: getOrCreate('current-layer'),
 		handles: getOrCreate('handles-layer', { touchActionNone: true }),
 		symbols: getOrCreate('symbols-layer'),
-		// Text is intentionally last so annotations remain legible above symbols.
+		imagesAbove: getOrCreate('images-above-layer', { touchActionNone: true }),
+		// Text is intentionally last so annotations remain legible above symbols and image insets.
 		text: getOrCreate('text-layer', { touchActionNone: true })
 	};
 }

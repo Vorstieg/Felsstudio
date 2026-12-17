@@ -6,11 +6,15 @@
 	import { _ } from 'svelte-i18n';
 	import type { RouteEditTool } from './RouteEditTool.svelte.ts';
 	import type { OutlineDraft } from '$lib/assets/js/outline-geometry.ts';
+	import type { FixPoint } from '@vorstieg/fels-types/types';
+	import type { TopoOverlayImage } from '$lib/state/topo-2d-editor-initial-state.ts';
 	type Curve = { enabled?: boolean; tension?: number };
 	type Route = {
 		routeEditTool?: RouteEditTool | null;
 		curve?: Curve | null;
 		onCurveChange?: (_changes: Curve) => void;
+		onReverse?: () => void;
+		onAddBelay?: () => void;
 	};
 	type GridActions = { toggleSnapToGrid: () => void; setGridSize: (_value: unknown) => void };
 	type CurveActions = {
@@ -21,15 +25,33 @@
 		setLineStyle: (_lineStyle: string) => void;
 		setFillColor: (_color: string | null, _opacity?: number) => void;
 	};
+	type SymbolActions = {
+		rotateBy: (_degrees: number) => void;
+		flip: (_axis: 'x' | 'y') => void;
+		reset: () => void;
+	};
+	type ImageActions = {
+		update: (_changes: Partial<TopoOverlayImage>) => void;
+		reorder: (_direction: 'forward' | 'backward' | 'front' | 'back') => void;
+		rotateBy: (_degrees: number) => void;
+		flip: (_axis: 'x' | 'y') => void;
+		reset: () => void;
+		remove: () => void;
+	};
 
 	let {
 		selectedOutlineId = null,
 		selectedRoute = null,
+		selectedSymbol = null,
+		symbolActions = null,
+		selectedImage = null,
+		imageActions = null,
 		outlineEditTool = null,
 		outlineGridActions,
 		selectedOutline = null,
 		outlineCurveActions,
 		outlineStyleActions,
+		onReorderOutline = null,
 		simplifyTolerancePx = $bindable(2),
 		simplifySummary = '',
 		onSimplify = () => {},
@@ -37,11 +59,16 @@
 	}: {
 		selectedOutlineId?: string | number | null;
 		selectedRoute?: Route | false | null;
+		selectedSymbol?: FixPoint | null;
+		symbolActions?: SymbolActions | null;
+		selectedImage?: TopoOverlayImage | null;
+		imageActions?: ImageActions | null;
 		outlineEditTool?: { snapToGrid: boolean; gridSize: number } | null;
 		outlineGridActions?: GridActions | null;
 		selectedOutline?: OutlineDraft | null;
 		outlineCurveActions?: CurveActions | null;
 		outlineStyleActions?: StyleActions | null;
+		onReorderOutline?: ((_direction: 'forward' | 'backward' | 'front' | 'back') => void) | null;
 		simplifyTolerancePx?: number;
 		simplifySummary?: string;
 		onSimplify?: () => void;
@@ -137,6 +164,45 @@
 			<p class="text-[10px] text-warm-gray-400">
 				{$_('editor.outline_simplify_hint')}
 			</p>
+			{#if onReorderOutline}
+				<div class="flex flex-col gap-1.5 border-t border-black/10 pt-2">
+					<p class="text-xs font-medium text-warm-gray-600">{$_('ui.layer_order')}</p>
+					<div class="grid grid-cols-4 gap-1">
+						<button
+							type="button"
+							class="rounded-sm border border-black/15 bg-white px-1.5 py-1 text-[10px] font-semibold text-near-black hover:border-creator-blue/40 hover:text-creator-blue"
+							onclick={() => onReorderOutline('back')}
+							title={$_('ui.send_to_back')}
+						>
+							<i class="fa-solid fa-angles-down"></i>
+						</button>
+						<button
+							type="button"
+							class="rounded-sm border border-black/15 bg-white px-1.5 py-1 text-[10px] font-semibold text-near-black hover:border-creator-blue/40 hover:text-creator-blue"
+							onclick={() => onReorderOutline('backward')}
+							title={$_('ui.send_backward')}
+						>
+							<i class="fa-solid fa-angle-down"></i>
+						</button>
+						<button
+							type="button"
+							class="rounded-sm border border-black/15 bg-white px-1.5 py-1 text-[10px] font-semibold text-near-black hover:border-creator-blue/40 hover:text-creator-blue"
+							onclick={() => onReorderOutline('forward')}
+							title={$_('ui.bring_forward')}
+						>
+							<i class="fa-solid fa-angle-up"></i>
+						</button>
+						<button
+							type="button"
+							class="rounded-sm border border-black/15 bg-white px-1.5 py-1 text-[10px] font-semibold text-near-black hover:border-creator-blue/40 hover:text-creator-blue"
+							onclick={() => onReorderOutline('front')}
+							title={$_('ui.bring_to_front')}
+						>
+							<i class="fa-solid fa-angles-up"></i>
+						</button>
+					</div>
+				</div>
+			{/if}
 			{#if simplifySummary}
 				<p class="text-[10px] text-warm-gray-500">{simplifySummary}</p>
 			{/if}
@@ -151,8 +217,223 @@
 			onGridSizeChange={routePathActions.setGridSize}
 			curveEnabled={selectedRoute.curve?.enabled || false}
 			curveTension={selectedRoute.curve?.tension ?? 0.45}
+			curveLabel={$_('ui.curved_path')}
 			onCurveEnabledChange={routePathActions.setCurveEnabled}
 			onCurveTensionChange={routePathActions.setCurveTension}
 		/>
+		{#if selectedRoute.onReverse || selectedRoute.onAddBelay}
+			<div class="flex flex-wrap gap-1.5 border-t border-black/10 pt-2">
+				{#if selectedRoute.onReverse}
+					<button
+						type="button"
+						class="flex-1 rounded-sm border border-black/15 bg-white px-2 py-1 text-[10px] font-semibold text-near-black hover:border-creator-blue/40 hover:text-creator-blue"
+						onclick={selectedRoute.onReverse}
+					>
+						<i class="fa-solid fa-arrows-up-down mr-1 opacity-70"></i>{$_('ui.reverse_route')}
+					</button>
+				{/if}
+				{#if selectedRoute.onAddBelay}
+					<button
+						type="button"
+						class="flex-1 rounded-sm border border-black/15 bg-white px-2 py-1 text-[10px] font-semibold text-near-black hover:border-creator-blue/40 hover:text-creator-blue"
+						onclick={selectedRoute.onAddBelay}
+					>
+						<i class="fa-solid fa-circle-dot mr-1 opacity-70"></i>{$_('ui.add_belay_top')}
+					</button>
+				{/if}
+			</div>
+		{/if}
+	</ToolOptions>
+{:else if selectedSymbol && symbolActions}
+	<ToolOptions title={$_('ui.symbol_transform')} open={true} {onClose}>
+		<div class="grid grid-cols-2 gap-1.5">
+			<button
+				type="button"
+				class="rounded-sm border border-black/15 bg-white px-2 py-1.5 text-xs font-semibold text-near-black hover:border-creator-blue/40 hover:text-creator-blue"
+				onclick={() => symbolActions.rotateBy(-90)}
+			>
+				<i class="fa-solid fa-rotate-left mr-1 opacity-65"></i>-90°
+			</button>
+			<button
+				type="button"
+				class="rounded-sm border border-black/15 bg-white px-2 py-1.5 text-xs font-semibold text-near-black hover:border-creator-blue/40 hover:text-creator-blue"
+				onclick={() => symbolActions.rotateBy(90)}
+			>
+				<i class="fa-solid fa-rotate-right mr-1 opacity-65"></i>+90°
+			</button>
+			<button
+				type="button"
+				class="rounded-sm border border-black/15 bg-white px-2 py-1.5 text-xs font-semibold text-near-black hover:border-creator-blue/40 hover:text-creator-blue"
+				onclick={() => symbolActions.flip('x')}
+			>
+				<i class="fa-solid fa-left-right mr-1 opacity-65"></i>{$_('ui.flip_horizontal')}
+			</button>
+			<button
+				type="button"
+				class="rounded-sm border border-black/15 bg-white px-2 py-1.5 text-xs font-semibold text-near-black hover:border-creator-blue/40 hover:text-creator-blue"
+				onclick={() => symbolActions.flip('y')}
+			>
+				<i class="fa-solid fa-up-down mr-1 opacity-65"></i>{$_('ui.flip_vertical')}
+			</button>
+		</div>
+		<button
+			type="button"
+			class="w-full rounded-sm border border-black/15 bg-warm-white px-2 py-1 text-[11px] font-semibold text-warm-gray-600 hover:border-creator-blue/40 hover:text-near-black"
+			onclick={symbolActions.reset}
+		>
+			{$_('ui.reset_transform')}
+		</button>
+		<p class="text-[10px] text-warm-gray-400">{$_('ui.symbol_rotate_snap_hint')}</p>
+	</ToolOptions>
+{:else if selectedImage && imageActions}
+	<ToolOptions title={$_('ui.image_layer_options')} open={true} {onClose}>
+		<div class="space-y-1">
+			<label for="overlay-image-name" class="text-xs font-medium text-warm-gray-600"
+				>{$_('ui.name')}</label
+			>
+			<input
+				id="overlay-image-name"
+				type="text"
+				value={selectedImage.name}
+				oninput={(event) => imageActions.update({ name: event.currentTarget.value })}
+				class="input-studio w-full"
+			/>
+		</div>
+
+		<div class="space-y-1">
+			<div class="flex items-center justify-between text-xs font-medium text-warm-gray-600">
+				<label for="overlay-image-opacity">{$_('ui.opacity')}</label>
+				<span class="font-mono text-[11px]">{Math.round((selectedImage.opacity ?? 1) * 100)}%</span>
+			</div>
+			<input
+				id="overlay-image-opacity"
+				data-testid="overlay-image-opacity-slider"
+				type="range"
+				min="0.05"
+				max="1"
+				step="0.05"
+				value={selectedImage.opacity ?? 1}
+				oninput={(event) => imageActions.update({ opacity: Number(event.currentTarget.value) })}
+				class="w-full accent-creator-blue"
+			/>
+		</div>
+
+		<div class="space-y-1">
+			<p class="text-xs font-medium text-warm-gray-600">{$_('ui.image_placement')}</p>
+			<div class="grid grid-cols-2 gap-1">
+				<button
+					type="button"
+					data-testid="image-placement-behind"
+					onclick={() => imageActions.update({ placement: 'behind' })}
+					class={`rounded-sm border px-2 py-1 text-[11px] font-semibold transition-none ${
+						selectedImage.placement === 'behind'
+							? 'border-creator-blue bg-creator-blue text-white'
+							: 'border-black/15 bg-white text-near-black hover:border-creator-blue/40'
+					}`}
+				>
+					{$_('ui.image_behind_routes')}
+				</button>
+				<button
+					type="button"
+					data-testid="image-placement-above"
+					onclick={() => imageActions.update({ placement: 'above' })}
+					class={`rounded-sm border px-2 py-1 text-[11px] font-semibold transition-none ${
+						selectedImage.placement !== 'behind'
+							? 'border-creator-blue bg-creator-blue text-white'
+							: 'border-black/15 bg-white text-near-black hover:border-creator-blue/40'
+					}`}
+				>
+					{$_('ui.image_above_routes')}
+				</button>
+			</div>
+		</div>
+
+		<div class="space-y-1.5 border-t border-black/10 pt-2">
+			<p class="text-xs font-medium text-warm-gray-600">{$_('ui.layer_order')}</p>
+			<div class="grid grid-cols-4 gap-1">
+				<button
+					type="button"
+					class="rounded-sm border border-black/15 bg-white px-1.5 py-1 text-[10px] font-semibold text-near-black hover:border-creator-blue/40 hover:text-creator-blue"
+					onclick={() => imageActions.reorder('back')}
+					title={$_('ui.send_to_back')}
+				>
+					<i class="fa-solid fa-angles-down"></i>
+				</button>
+				<button
+					type="button"
+					class="rounded-sm border border-black/15 bg-white px-1.5 py-1 text-[10px] font-semibold text-near-black hover:border-creator-blue/40 hover:text-creator-blue"
+					onclick={() => imageActions.reorder('backward')}
+					title={$_('ui.send_backward')}
+				>
+					<i class="fa-solid fa-angle-down"></i>
+				</button>
+				<button
+					type="button"
+					class="rounded-sm border border-black/15 bg-white px-1.5 py-1 text-[10px] font-semibold text-near-black hover:border-creator-blue/40 hover:text-creator-blue"
+					onclick={() => imageActions.reorder('forward')}
+					title={$_('ui.bring_forward')}
+				>
+					<i class="fa-solid fa-angle-up"></i>
+				</button>
+				<button
+					type="button"
+					class="rounded-sm border border-black/15 bg-white px-1.5 py-1 text-[10px] font-semibold text-near-black hover:border-creator-blue/40 hover:text-creator-blue"
+					onclick={() => imageActions.reorder('front')}
+					title={$_('ui.bring_to_front')}
+				>
+					<i class="fa-solid fa-angles-up"></i>
+				</button>
+			</div>
+		</div>
+
+		<div class="grid grid-cols-2 gap-1.5 border-t border-black/10 pt-2">
+			<button
+				type="button"
+				class="rounded-sm border border-black/15 bg-white px-2 py-1 text-xs font-semibold text-near-black hover:border-creator-blue/40 hover:text-creator-blue"
+				onclick={() => imageActions.rotateBy(-90)}
+			>
+				<i class="fa-solid fa-rotate-left mr-1 opacity-65"></i>-90°
+			</button>
+			<button
+				type="button"
+				class="rounded-sm border border-black/15 bg-white px-2 py-1 text-xs font-semibold text-near-black hover:border-creator-blue/40 hover:text-creator-blue"
+				onclick={() => imageActions.rotateBy(90)}
+			>
+				<i class="fa-solid fa-rotate-right mr-1 opacity-65"></i>+90°
+			</button>
+			<button
+				type="button"
+				class="rounded-sm border border-black/15 bg-white px-2 py-1 text-xs font-semibold text-near-black hover:border-creator-blue/40 hover:text-creator-blue"
+				onclick={() => imageActions.flip('x')}
+			>
+				<i class="fa-solid fa-left-right mr-1 opacity-65"></i>{$_('ui.flip_horizontal')}
+			</button>
+			<button
+				type="button"
+				class="rounded-sm border border-black/15 bg-white px-2 py-1 text-xs font-semibold text-near-black hover:border-creator-blue/40 hover:text-creator-blue"
+				onclick={() => imageActions.flip('y')}
+			>
+				<i class="fa-solid fa-up-down mr-1 opacity-65"></i>{$_('ui.flip_vertical')}
+			</button>
+		</div>
+
+		<div class="flex gap-1.5">
+			<button
+				type="button"
+				class="flex-1 rounded-sm border border-black/15 bg-warm-white px-2 py-1 text-[11px] font-semibold text-warm-gray-600 hover:border-creator-blue/40 hover:text-near-black"
+				onclick={imageActions.reset}
+			>
+				{$_('ui.reset_transform')}
+			</button>
+			<button
+				type="button"
+				aria-label={$_('ui.remove')}
+				title={$_('ui.remove')}
+				class="rounded-sm border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+				onclick={imageActions.remove}
+			>
+				<i class="fa-solid fa-trash-can"></i>
+			</button>
+		</div>
 	</ToolOptions>
 {/if}

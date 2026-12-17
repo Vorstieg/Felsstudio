@@ -10,7 +10,7 @@
 	import { initializeIdCounters } from '$lib/assets/js/id-utils.ts';
 	import { createEditablePathResolver } from './editable-path.ts';
 	import { createCanvasInput } from './create-canvas-input.svelte.ts';
-	import { referenceFixpoint, snapRoutePointToAnchor } from './route-fixpoint-snap.ts';
+	import { referenceFixpoint, snapRoutePointWithContext } from './route-fixpoint-snap.ts';
 	import { createTopoKeyboardController } from './create-topo-keyboard-controller.ts';
 	import { createTopoInputController } from './create-topo-input-controller.ts';
 	import { createTopoSelectionSnapshot } from './create-topo-selection-snapshot.ts';
@@ -20,6 +20,8 @@
 	import { renderTopo2D } from './render-topo-2d.ts';
 	import { createTopoEditorActions } from './create-topo-editor-actions.ts';
 	import { syncTopoToolLifecycle } from './sync-topo-tool-lifecycle.ts';
+	import { applyBackgroundImageToEditor, loadImageFileAsDataUrl } from './background-image-utils.ts';
+	import { exportTopoAsPng, exportTopoAsSvg, exportTopoGuidebookPdf } from './export-topo-2d.ts';
 	import type { Route } from '@vorstieg/fels-types/types';
 	import type { InteractionId, InteractionPoint } from '$lib/state/topo-2d-editor-interactions.ts';
 	import type { Point2D } from '@vorstieg/fels-types/types';
@@ -45,10 +47,14 @@
 	};
 	let svgElement = $state<SVGSVGElement | null>(null);
 	let gElement = $state<SVGGElement | null>(null);
+	let isFileDragOver = $state(false);
 
 	function snapRoutePoint(point: InteractionPoint) {
-		return snapRoutePointToAnchor(point, editor.topo.fixPoints, {
+		return snapRoutePointWithContext(point, editor.topo.fixPoints, {
 			enabled: editor.ui.snapRoutesToAnchors,
+			snapToVertices: editor.ui.snapRoutesToVertices,
+			routes: editor.topo.routes,
+			excludeRouteId: editor.ui.selectedRouteId,
 			canvasSize: editor.viewport
 		});
 	}
@@ -164,6 +170,25 @@
 			outline: tools.outlineEdit,
 			route: tools.routeEdit,
 			symbol: tools.symbolEdit
+		},
+		onDoubleClickFinish: () => {
+			if (editor.ui.activeTool === 'route' && tools.route.draftPoints.length >= 2) {
+				actions.finalize();
+				return true;
+			}
+			if (editor.ui.activeTool === 'multipitch' && tools.multipitch.draftPoints.length >= 2) {
+				actions.finalize();
+				return true;
+			}
+			if (
+				editor.ui.activeTool === 'outline' &&
+				tools.outline.mode === 'polyline' &&
+				tools.outline.currentPoints.length >= 2
+			) {
+				actions.finalize();
+				return true;
+			}
+			return false;
 		}
 	});
 	const canvasInput = createCanvasInput({
@@ -240,6 +265,74 @@
 
 	export const simplifySelectedOutline = actions.simplifySelectedOutline;
 
+	export async function exportSvg(includeBackground = true) {
+		if (!svgElement) return;
+		const slug = (editor.ui.name || 'topo').toLowerCase().replace(/[^a-z0-9]+/gi, '-');
+		await exportTopoAsSvg(svgElement, {
+			baseWidth: editor.viewport.baseWidth,
+			baseHeight: editor.viewport.baseHeight,
+			filename: `${slug || 'topo'}.svg`,
+			includeBackground
+		});
+	}
+
+	export async function exportPng(includeBackground = true) {
+		if (!svgElement) return;
+		const slug = (editor.ui.name || 'topo').toLowerCase().replace(/[^a-z0-9]+/gi, '-');
+		await exportTopoAsPng(svgElement, {
+			baseWidth: editor.viewport.baseWidth,
+			baseHeight: editor.viewport.baseHeight,
+			filename: `${slug || 'topo'}.png`,
+			includeBackground
+		});
+	}
+
+	export async function exportPdf(includeBackground = true) {
+		if (!svgElement) return;
+		await exportTopoGuidebookPdf(svgElement, {
+			topo: editor.topo,
+			title: editor.ui.name || 'Topo',
+			baseWidth: editor.viewport.baseWidth,
+			baseHeight: editor.viewport.baseHeight,
+			includeBackground
+		});
+	}
+
+	async function handleDroppedOrPastedImage(file: File) {
+		if (!file.type.startsWith('image/')) return;
+		try {
+			const { dataUrl, aspectRatio } = await loadImageFileAsDataUrl(file);
+			applyBackgroundImageToEditor(editor, dataUrl, aspectRatio, {
+				commitLabel: $_('editor.update_background_image')
+			});
+		} catch (error) {
+			console.error('Failed to load dropped/pasted image:', error);
+		}
+	}
+
+	function handleCanvasDragOver(event: DragEvent) {
+		const hasImage = Array.from(event.dataTransfer?.items ?? []).some((item) =>
+			item.type.startsWith('image/')
+		);
+		if (!hasImage && !(event.dataTransfer?.types || []).includes('Files')) return;
+		event.preventDefault();
+		isFileDragOver = true;
+	}
+
+	function handleCanvasDragLeave(event: DragEvent) {
+		if (event.currentTarget === event.target) isFileDragOver = false;
+	}
+
+	function handleCanvasDrop(event: DragEvent) {
+		isFileDragOver = false;
+		const file = Array.from(event.dataTransfer?.files ?? []).find((f) =>
+			f.type.startsWith('image/')
+		);
+		if (!file) return;
+		event.preventDefault();
+		void handleDroppedOrPastedImage(file);
+	}
+
 	const keyboard = createTopoKeyboardController({
 		getCurrentTool: () => currentTool,
 		finalize: actions.finalize,
@@ -251,10 +344,17 @@
 		setDrawingTarget: editor.setDrawingTarget,
 		clearSelection: editor.clearSelection,
 		deleteSelection: editor.deleteSelection,
+		selectAll: editor.selectAll,
+		duplicateSelection: editor.duplicateSelection,
+		nudgeSelection: editor.nudgeSelection,
 		recordHistory: saveHistory,
 		undo,
 		redo,
 		setShiftPressed: (pressed) => editor.setShiftPressed(pressed),
+		setSpacePanActive: (active) => canvasInput.setSpacePanActive(active),
+		onResetZoom: () => canvasInput.resetZoom(),
+		onToggleBackground: () => editor.toggleLayerVisible('background'),
+		onTogglePreview: () => editor.setPreviewMode(!editor.ui.previewMode),
 		onEditSelectedText: () => {
 			const id = editor.selectedId('text');
 			return id ? tools.text.beginEdit(id) : false;
@@ -264,12 +364,37 @@
 	onMount(() => {
 		const handleKeyUp = (event: KeyboardEvent) => {
 			if (event.key === 'Shift') editor.setShiftPressed(false);
+			if (event.code === 'Space' || event.key === ' ') canvasInput.setSpacePanActive(false);
+		};
+		const handleBlur = () => {
+			editor.setShiftPressed(false);
+			canvasInput.setSpacePanActive(false);
+		};
+		const handlePaste = (event: ClipboardEvent) => {
+			const target = event.target;
+			if (
+				target instanceof Element &&
+				target.closest('input, textarea, select, [contenteditable="true"]')
+			) {
+				return;
+			}
+			const imageItem = Array.from(event.clipboardData?.items ?? []).find((item) =>
+				item.type.startsWith('image/')
+			);
+			const file = imageItem?.getAsFile();
+			if (!file) return;
+			event.preventDefault();
+			void handleDroppedOrPastedImage(file);
 		};
 		window.addEventListener('keydown', keyboard.handleKeyDown);
 		window.addEventListener('keyup', handleKeyUp);
+		window.addEventListener('blur', handleBlur);
+		window.addEventListener('paste', handlePaste);
 		return () => {
 			window.removeEventListener('keydown', keyboard.handleKeyDown);
 			window.removeEventListener('keyup', handleKeyUp);
+			window.removeEventListener('blur', handleBlur);
+			window.removeEventListener('paste', handlePaste);
 		};
 	});
 
@@ -303,7 +428,8 @@
 			basePath: base,
 			onObjectMouseDown: objectInteractionController.objectMouseDown,
 			onObjectClick: objectInteractionController.objectClick,
-			onTextMouseDown: objectInteractionController.textMouseDown
+			onTextMouseDown: objectInteractionController.textMouseDown,
+			beginSelectionMove: collectDraggingSelection
 		});
 	}
 
@@ -328,6 +454,7 @@
 			selectedOutline: editor.ui.selectedOutlineId,
 			selectedFixpoint: editor.ui.selectedFixpointId,
 			selectedText: editor.ui.selectedTextLabelId,
+			selectedImage: editor.ui.selectedImageId,
 			textDraft: tools.text.editingValue,
 			textDraftPosition: tools.text.editingPosition,
 			textDraftStyle: [
@@ -340,20 +467,46 @@
 			selectedRoutePoints: editor.selectedRoutePoints.size,
 			selectionInteraction: editor.interaction?.kind,
 			transform: editor.viewport.transform,
-			base: editor.viewport
+			base: editor.viewport,
+			routeHover: tools.route.hoverPoint,
+			routeSnapKind: tools.route.hoverSnapKind,
+			routeCurve: [tools.route.curveEnabled, tools.route.curveTension],
+			multipitchHover: tools.multipitch.hoverPoint,
+			multipitchSnapKind: tools.multipitch.hoverSnapKind,
+			backgroundOpacity: editor.ui.backgroundOpacity,
+			previewMode: editor.ui.previewMode,
+			layers: [
+				editor.ui.layers.background.visible,
+				editor.ui.layers.images.visible,
+				editor.ui.layers.images.locked,
+				editor.ui.layers.outlines.visible,
+				editor.ui.layers.outlines.locked,
+				editor.ui.layers.routes.visible,
+				editor.ui.layers.routes.locked,
+				editor.ui.layers.symbols.visible,
+				editor.ui.layers.symbols.locked,
+				editor.ui.layers.text.visible,
+				editor.ui.layers.text.locked
+			]
 		};
 
 		updateD3Rendering();
 	});
 
 	let canvasCursorClass = $derived(
-		editor.ui.activeTool === 'select'
-			? 'cursor-default'
-			: editor.ui.activeTool === 'text'
-				? 'cursor-text'
-				: editor.ui.activeTool === 'eraser'
-					? 'cursor-cell'
-					: 'cursor-crosshair'
+		canvasInput.isPanning
+			? 'cursor-grabbing'
+			: canvasInput.spacePanActive
+				? 'cursor-grab'
+				: editor.ui.previewMode
+					? 'cursor-default'
+					: editor.ui.activeTool === 'select'
+						? 'cursor-default'
+						: editor.ui.activeTool === 'text'
+							? 'cursor-text'
+							: editor.ui.activeTool === 'eraser'
+								? 'cursor-cell'
+								: 'cursor-crosshair'
 	);
 </script>
 
@@ -361,6 +514,11 @@
 	data-testid="topo-2d-editor"
 	class="relative h-full w-full overflow-hidden bg-warm-white"
 	style="touch-action: none;"
+	ondragover={handleCanvasDragOver}
+	ondragleave={handleCanvasDragLeave}
+	ondrop={handleCanvasDrop}
+	role="region"
+	aria-label={$_('editor.topo_editor')}
 >
 	<svg
 		data-testid="topo-2d-canvas"
@@ -374,4 +532,14 @@
 	>
 		<g bind:this={gElement}></g>
 	</svg>
+	{#if isFileDragOver}
+		<div
+			class="pointer-events-none absolute inset-4 z-40 flex items-center justify-center rounded-sm border-2 border-dashed border-creator-blue bg-creator-blue/10 backdrop-blur-[1px]"
+		>
+			<div class="panel flex items-center gap-2.5 bg-white px-4 py-3 shadow-panel">
+				<i class="fa-solid fa-image text-lg text-creator-blue" aria-hidden="true"></i>
+				<span class="text-sm font-semibold text-near-black">{$_('ui.drop_image_on_canvas')}</span>
+			</div>
+		</div>
+	{/if}
 </div>

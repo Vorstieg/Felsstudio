@@ -1,3 +1,4 @@
+import { getRouteLabelPosition, ROUTE_LABEL_HALO_STROKE } from '@vorstieg/topo-renderer';
 import {
 	EditablePathEditTool,
 	type EditablePathPointControl
@@ -246,6 +247,16 @@ export class RouteEditTool extends EditablePathEditTool {
 		const canEdit = this.isEditMode(activeTool);
 		const routesLayer = layers.routes;
 
+		const labelPosition = (item: (typeof renderModel.routeLabels)[number]) =>
+			getRouteLabelPosition(
+				{
+					points2D: item.points,
+					kind: item.pitchId ? 'pitch' : item.variantId ? 'variant' : 'route',
+					labelOffset2D: item.routeObj?.labelOffset2D
+				},
+				{ baseWidth, baseHeight }
+			);
+
 		routesLayer
 			.selectAll<SVGTextElement, (typeof renderModel.routeLabels)[number]>('text.route-label')
 			.data(
@@ -256,18 +267,15 @@ export class RouteEditTool extends EditablePathEditTool {
 			.attr('class', 'route-label cursor-move')
 			.attr('font-size', '20')
 			.attr('font-weight', 'bold')
-			.attr('text-anchor', 'middle')
+			.attr('text-anchor', (item) => labelPosition(item).textAnchor)
 			.style('user-select', 'none')
-			.attr(
-				'x',
-				(item) => (item.points[0][0] + (item.routeObj?.labelOffset2D?.[0] || 0)) * baseWidth
-			)
-			.attr(
-				'y',
-				(item) =>
-					(item.points[0][1] + (item.routeObj?.labelOffset2D?.[1] || 10 / baseHeight)) * baseHeight
-			)
+			.attr('x', (item) => labelPosition(item).x)
+			.attr('y', (item) => labelPosition(item).y)
 			.attr('fill', (item) => (item.lineSelected ? '#3b82f6' : '#12538b'))
+			.attr('stroke', ROUTE_LABEL_HALO_STROKE)
+			.attr('stroke-width', 4)
+			.attr('stroke-linejoin', 'round')
+			.attr('paint-order', 'stroke fill')
 			.style('pointer-events', canEdit ? 'all' : 'none')
 			.text((item) => item.label)
 			.on('mousedown', (event, item) => this.handleLabelDown(event, item))

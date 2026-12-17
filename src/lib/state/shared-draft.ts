@@ -3,9 +3,17 @@ import { _ } from 'svelte-i18n';
 import { createFelsEntry } from './crag-session.svelte';
 import type { FelsEntryWorkspace, FelsEntryWorkspaceSnapshot } from '$lib/types/crag';
 import type { TopoSessionInput } from './topo-2d-editor-state.svelte';
+import type { Topo2DEditorDocument } from './topo-2d-editor-initial-state';
 import { workspaceNodePath } from '$lib/assets/js/workspace-paths';
+import { isLocalMediaUrl } from '$lib/assets/js/topo-asset-paths';
 
 export type EditorMode = 'crag' | '2d' | '3d';
+export type SharedDraftNodeMedia = {
+	background?: Blob;
+	crops: Record<string, Blob>;
+	customIcons?: Record<string, Blob>;
+	overlayImages?: Record<string, Blob>;
+};
 export type SharedDraft = {
 	id: string;
 	name: string;
@@ -16,7 +24,7 @@ export type SharedDraft = {
 	placed: boolean;
 	workspace: FelsEntryWorkspace;
 	contexts: Record<string, Omit<TopoSessionInput, 'topo'>>;
-	media: Record<string, { background?: Blob; crops: Record<string, Blob> }>;
+	media: Record<string, SharedDraftNodeMedia>;
 	processingImports?: Record<
 		string,
 		{
@@ -76,7 +84,7 @@ export function createDraft(
 }
 
 async function localBlob(url: string | null | undefined) {
-	if (!url || !(url.startsWith('blob:') || url.startsWith('data:image/'))) return undefined;
+	if (!isLocalMediaUrl(url)) return undefined;
 	const response = await fetch(url);
 	if (!response.ok) throw new Error(get(_)('editor.error_could_not_save_a_draft_asset'));
 	return response.blob();
@@ -88,17 +96,45 @@ export async function encodeDraft(draft: SharedDraft) {
 	for (const table of [draft.contexts, draft.media])
 		for (const id of Object.keys(table)) if (!ids.has(id)) delete table[id];
 	for (const node of nodes) {
-		const media = {
+		const media: SharedDraftNodeMedia = {
 			background: await localBlob(node.topo?.image2D),
-			crops: {} as Record<string, Blob>
+			crops: {}
 		};
 		if (media.background && node.topo) node.topo.image2D = null;
 		for (const image of node.pendingImages || []) if (image) image.previewUrl = '';
-		const crops = draft.contexts[node.clientId!]?.clustering?.cropsMap || {};
 		const blobs = new Map<string, Promise<Blob | undefined>>();
-		for (const [key, url] of Object.entries(crops)) {
+		const loadBlob = (url: string) => {
 			if (!blobs.has(url)) blobs.set(url, localBlob(url));
-			const blob = await blobs.get(url);
+			return blobs.get(url)!;
+		};
+		const topo = node.topo as Topo2DEditorDocument | null | undefined;
+		if (topo?.customIcons?.length) {
+			const customIcons: Record<string, Blob> = {};
+			for (const icon of topo.customIcons) {
+				if (!icon?.id || !isLocalMediaUrl(icon.icon)) continue;
+				const blob = await loadBlob(icon.icon);
+				if (blob) {
+					customIcons[String(icon.id)] = blob;
+					icon.icon = '';
+				}
+			}
+			if (Object.keys(customIcons).length) media.customIcons = customIcons;
+		}
+		if (topo?.overlayImages?.length) {
+			const overlayImages: Record<string, Blob> = {};
+			for (const image of topo.overlayImages) {
+				if (!image?.id || !isLocalMediaUrl(image.src)) continue;
+				const blob = await loadBlob(image.src);
+				if (blob) {
+					overlayImages[String(image.id)] = blob;
+					image.src = '';
+				}
+			}
+			if (Object.keys(overlayImages).length) media.overlayImages = overlayImages;
+		}
+		const crops = draft.contexts[node.clientId!]?.clustering?.cropsMap || {};
+		for (const [key, url] of Object.entries(crops)) {
+			const blob = await loadBlob(url);
 			if (blob) {
 				media.crops[key] = blob;
 				delete crops[key];
@@ -120,7 +156,20 @@ export function createDraftResources() {
 			const draft = structuredClone(stored);
 			for (const node of workspaceNodes(draft.workspace)) {
 				const media = draft.media[node.clientId!];
-				if (media?.background && node.topo) node.topo.image2D = preview(media.background);
+				const topo = node.topo as Topo2DEditorDocument | null | undefined;
+				if (media?.background && topo) topo.image2D = preview(media.background);
+				if (media?.customIcons && topo?.customIcons?.length) {
+					for (const icon of topo.customIcons) {
+						const blob = media.customIcons[String(icon.id)];
+						if (blob) icon.icon = preview(blob);
+					}
+				}
+				if (media?.overlayImages && topo?.overlayImages?.length) {
+					for (const image of topo.overlayImages) {
+						const blob = media.overlayImages[String(image.id)];
+						if (blob) image.src = preview(blob);
+					}
+				}
 				for (const image of node.pendingImages || [])
 					if (image) image.previewUrl = preview(image.file);
 				const crops = draft.contexts[node.clientId!]?.clustering?.cropsMap;

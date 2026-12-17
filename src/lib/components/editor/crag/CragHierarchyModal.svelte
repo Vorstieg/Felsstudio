@@ -143,28 +143,33 @@
 								<button
 									type="button"
 									onclick={() => (parentPath = suggestion.parentPath)}
-									class={`flex w-full items-center justify-between gap-2 rounded-sm border px-2.5 py-2 text-left transition-none ${
+									class={`flex w-full items-start justify-between gap-2 rounded-sm border px-2.5 py-2 text-left transition-none ${
 										isSelected
 											? 'border-creator-blue bg-creator-blue/10'
 											: 'border-black/10 bg-white hover:border-creator-blue/40 hover:bg-creator-blue/[0.03]'
 									}`}
 								>
-									<div class="min-w-0 flex-1">
-										<p class="truncate text-body-text font-semibold text-near-black">
+									<div class="min-w-0 flex-1 space-y-0.5">
+										<p class="text-body-text leading-snug font-semibold text-near-black break-words">
 											{suggestion.label}
 										</p>
-										<p class="truncate font-mono text-micro-data text-warm-gray-500">
-											{suggestion.parentPath}
+										<p
+											class="font-mono text-micro-data leading-snug text-warm-gray-500 break-words"
+											title={suggestion.parentPath}
+										>
+											{#each getBreadcrumbParts(suggestion.parentPath) as part, i}{#if i > 0}/<wbr />{/if}{part}{/each}
 										</p>
 									</div>
-									<div class="flex shrink-0 items-center gap-1">
+									<div class="flex shrink-0 items-center gap-1 pt-0.5">
 										<span
 											class="rounded-sm bg-black/[0.05] px-1.5 py-0.5 text-[10px] font-semibold text-warm-gray-600"
 										>
 											{$_(
 												suggestion.source === 'polygon'
 													? 'editor.suggestion_source_polygon'
-													: 'editor.suggestion_source_geocoder'
+													: suggestion.source === 'proximity'
+														? 'editor.suggestion_source_proximity'
+														: 'editor.suggestion_source_geocoder'
 											)}
 										</span>
 										{#if suggestion.isNewFolder}

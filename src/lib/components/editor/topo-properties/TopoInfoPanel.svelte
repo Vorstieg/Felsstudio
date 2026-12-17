@@ -11,6 +11,7 @@
 	import { availableTopoTags } from '$lib/assets/js/topo-utils.ts';
 	import TopoJsonEditor from './TopoJsonEditor.svelte';
 	import WallDirectionPicker from '$lib/components/ui/WallDirectionPicker.svelte';
+	import TopoLayersPanel from '$lib/components/editor/2d/TopoLayersPanel.svelte';
 
 	type Props = {
 		showMapModal?: boolean;
@@ -19,6 +20,9 @@
 		topoJsonError?: string;
 		onformatjson: () => void;
 		onapplyjson: () => void;
+		onExportSvg?: ((_includeBackground: boolean) => void | Promise<void>) | null;
+		onExportPng?: ((_includeBackground: boolean) => void | Promise<void>) | null;
+		onExportPdf?: ((_includeBackground: boolean) => void | Promise<void>) | null;
 	};
 
 	let {
@@ -27,8 +31,24 @@
 		topoJsonText = $bindable(''),
 		topoJsonError = '',
 		onformatjson,
-		onapplyjson
+		onapplyjson,
+		onExportSvg = null,
+		onExportPng = null,
+		onExportPdf = null
 	}: Props = $props();
+
+	let includePhotoInExport = $state(true);
+	let exporting = $state(false);
+
+	async function runExport(fn: ((_includeBackground: boolean) => void | Promise<void>) | null) {
+		if (!fn || exporting) return;
+		exporting = true;
+		try {
+			await fn(includePhotoInExport);
+		} finally {
+			exporting = false;
+		}
+	}
 
 	const updateTopoField = editorState.updateTopoField;
 	const has3DTopo = $derived(
@@ -140,6 +160,68 @@
 		{#if editorState.ui.editorMode === '2d'}
 			<div class="pt-2 border-t border-black/15">
 				<ImageUploader />
+			</div>
+
+			<TopoLayersPanel />
+
+			<div class="space-y-2 border-t border-black/15 pt-2.5">
+				<div class="flex items-center justify-between">
+					<h4 class="text-ui-label text-near-black !m-0">{$_('ui.preview_and_export')}</h4>
+					<button
+						type="button"
+						data-testid="topo-preview-toggle"
+						onclick={() => editorState.setPreviewMode(!editorState.ui.previewMode)}
+						class="rounded-sm border border-creator-blue/30 bg-creator-blue/5 px-2 py-1 text-[11px] font-semibold text-creator-blue hover:bg-creator-blue hover:text-white transition-none"
+					>
+						<i class="fa-solid fa-eye mr-1"></i>{$_('ui.preview_topo')}
+					</button>
+				</div>
+
+				{#if onExportSvg || onExportPng || onExportPdf}
+					<label class="flex cursor-pointer items-center justify-between gap-2 text-micro-data text-warm-gray-600">
+						<span>{$_('ui.export_include_photo')}</span>
+						<input
+							type="checkbox"
+							bind:checked={includePhotoInExport}
+							class="h-3.5 w-3.5 rounded-sm border-black/20 accent-creator-blue"
+						/>
+					</label>
+					<div class="flex gap-1.5">
+						{#if onExportSvg}
+							<button
+								type="button"
+								data-testid="export-topo-svg"
+								disabled={exporting}
+								onclick={() => runExport(onExportSvg)}
+								class="btn-secondary flex-1 !py-1.5 text-xs"
+							>
+								<i class="fa-solid fa-file-code mr-1.5 opacity-60"></i>SVG
+							</button>
+						{/if}
+						{#if onExportPng}
+							<button
+								type="button"
+								data-testid="export-topo-png"
+								disabled={exporting}
+								onclick={() => runExport(onExportPng)}
+								class="btn-secondary flex-1 !py-1.5 text-xs"
+							>
+								<i class="fa-solid fa-file-image mr-1.5 opacity-60"></i>PNG
+							</button>
+						{/if}
+						{#if onExportPdf}
+							<button
+								type="button"
+								data-testid="export-topo-pdf"
+								disabled={exporting}
+								onclick={() => runExport(onExportPdf)}
+								class="btn-secondary flex-1 !py-1.5 text-xs"
+							>
+								<i class="fa-solid fa-file-pdf mr-1.5 opacity-60"></i>PDF
+							</button>
+						{/if}
+					</div>
+				{/if}
 			</div>
 		{/if}
 	</div>

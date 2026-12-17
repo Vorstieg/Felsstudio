@@ -24,6 +24,8 @@ type OutlineLayerInput = Pick<
 	| 'isSelected'
 	| 'onObjectMouseDown'
 	| 'onObjectClick'
+	| 'layerStates'
+	| 'previewMode'
 >;
 
 /** Renders persisted outlines and their editable vertices. */
@@ -39,13 +41,20 @@ export function renderOutlinesLayer({
 	hideControlPoints,
 	isSelected,
 	onObjectMouseDown: handleObjectMouseDown,
-	onObjectClick: handleObjectClick
+	onObjectClick: handleObjectClick,
+	layerStates,
+	previewMode = false
 }: OutlineLayerInput): void {
 	const outlineEditTool = editTools?.outline;
+	const outlineLayerState = layerStates?.outlines ?? { visible: true, locked: false };
 	const outlinesLayer = layers.outlines;
+	outlinesLayer.style('display', outlineLayerState.visible ? null : 'none');
+	if (!outlineLayerState.visible) return;
 	const outlines = topo.outlines;
 	const canInteract =
-		activeTool === 'select' || activeTool === 'eraser' || activeTool === outlineEditTool?.id;
+		!previewMode &&
+		!outlineLayerState.locked &&
+		(activeTool === 'select' || activeTool === 'eraser' || activeTool === outlineEditTool?.id);
 	const handleOutlineDown = (event: MouseEvent, outline: OutlineDraft) => {
 		if (['select', 'eraser', outlineEditTool?.id].includes(activeTool)) {
 			outlineEditTool?.handleOutlineDown(event, outline, canvasInput);
@@ -159,6 +168,6 @@ export function renderOutlinesLayer({
 		baseWidth,
 		baseHeight,
 		canvasInput,
-		hideControlPoints
+		hideControlPoints: hideControlPoints || previewMode || outlineLayerState.locked
 	});
 }

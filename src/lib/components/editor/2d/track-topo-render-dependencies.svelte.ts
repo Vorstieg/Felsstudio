@@ -94,6 +94,26 @@ export function trackTopoRenderDependencies({
 		void label.textAlign2D;
 		if (label.position2D) void [label.position2D[0], label.position2D[1]];
 	}
+	for (const icon of topo.customIcons || []) {
+		void [icon.id, icon.name, icon.icon, icon.width, icon.height];
+	}
+	for (const img of topo.overlayImages || []) {
+		void [
+			img.id,
+			img.src,
+			img.width,
+			img.height,
+			img.rotation2D,
+			img.scale2D,
+			img.scaleX2D,
+			img.scaleY2D,
+			img.opacity,
+			img.placement,
+			img.visible,
+			img.locked
+		];
+		if (img.position2D) void [img.position2D[0], img.position2D[1]];
+	}
 	for (const point of currentRoutePoints) void [point[0], point[1]];
 	for (const point of currentOutlinePoints) void [point[0], point[1]];
 	for (const point of brushPreview?.points || []) void [point[0], point[1]];

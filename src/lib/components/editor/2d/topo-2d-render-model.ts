@@ -37,6 +37,8 @@ export type Topo2DRenderModelInput = {
 	baseHeight: number;
 	currentRoutePoints: Point2D[];
 	currentOutlinePoints: Point2D[];
+	zoomScale?: number;
+	previewMode?: boolean;
 	ui?: Record<string, unknown>;
 };
 export type RoutePointTarget = {
@@ -153,10 +155,15 @@ export function buildTopo2DRenderModel({
 	baseWidth,
 	baseHeight,
 	currentRoutePoints,
-	currentOutlinePoints
+	currentOutlinePoints,
+	zoomScale = 1,
+	previewMode = false
 }: Topo2DRenderModelInput): Topo2DRenderModel {
 	const canvasSize = { baseWidth, baseHeight };
+	const invZoom = 1 / Math.max(0.65, Math.min(10, Number(zoomScale) || 1));
+	const scaleHandle = (size: number) => Math.max(1.2, size * invZoom);
 	const canEditHandles =
+		!previewMode &&
 		!isInteractionActive &&
 		(activeTool === 'select' ||
 			activeTool === 'routeEdit' ||
@@ -167,13 +174,14 @@ export function buildTopo2DRenderModel({
 	const outlineSemanticHandles: Topo2DRenderModel['outlines']['semanticHandles'] = [];
 	topo.outlines.forEach((outline) => {
 		if (!canEditHandles || selectionSize > 1 || !isSelected('outline', outline.id)) return;
-		const handleSize = activeTool === 'eraser' ? 7 : 4;
-		const hitSize = getTouchTargetSize(handleSize);
+		const baseHandle = activeTool === 'eraser' ? 7 : 4;
+		const handleSize = scaleHandle(baseHandle);
+		const hitSize = scaleHandle(getTouchTargetSize(baseHandle));
 		getOutlinePoints(outline, canvasSize).forEach((point, index) => {
 			outlineHandles.push({ outlineId: outline.id, index, point, handleSize, hitSize });
 		});
-		const midpointSize = 3;
-		const midpointHitSize = getTouchTargetSize(3);
+		const midpointSize = scaleHandle(3);
+		const midpointHitSize = scaleHandle(getTouchTargetSize(3));
 		getPathMidpoints(getOutlinePoints(outline, canvasSize)).forEach((midpoint) => {
 			outlineMidpoints.push({
 				outlineId: outline.id,
@@ -189,11 +197,11 @@ export function buildTopo2DRenderModel({
 				outlineId: outline.id,
 				...handle,
 				point: handle.point as Point2D,
-				handleSize: 5,
+				handleSize: scaleHandle(5),
 				// Preset controls are intentionally close together (for example width,
 				// height, and lean). Keep the click radius tight so neighboring controls
 				// and outline vertices do not steal each other's pointer events.
-				hitSize: 7
+				hitSize: scaleHandle(7)
 			});
 		});
 	});
@@ -283,6 +291,7 @@ export function buildTopo2DRenderModel({
 
 	const routePointHandles: Topo2DRenderModel['routePointHandles'] = [];
 	const addPathControls = ({ routeId, pitchId, variantId, points }: RenderPath) => {
+		const baseRouteHandle = activeTool === 'eraser' ? 5 : 3;
 		points?.forEach((point, index) => {
 			const target = { routeId, pitchId, variantId, index };
 			routePointHandles.push({
@@ -291,13 +300,13 @@ export function buildTopo2DRenderModel({
 				selected: isRoutePointSelected(target),
 				// Keep the visual control compact. Its larger hit area is rendered separately
 				// so touch editing stays practical without obscuring the route.
-				handleSize: activeTool === 'eraser' ? 5 : 3,
-				hitSize: getTouchTargetSize(activeTool === 'eraser' ? 5 : 3)
+				handleSize: scaleHandle(baseRouteHandle),
+				hitSize: scaleHandle(getTouchTargetSize(baseRouteHandle))
 			});
 		});
 		if (points && points.length > 1) {
-			const midpointSize = 2;
-			const midpointHitSize = getTouchTargetSize(2);
+			const midpointSize = scaleHandle(2);
+			const midpointHitSize = scaleHandle(getTouchTargetSize(2));
 			for (let pointIndex = 0; pointIndex < points.length - 1; pointIndex++) {
 				const start = points[pointIndex];
 				const end = points[pointIndex + 1];

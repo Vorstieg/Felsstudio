@@ -1,5 +1,6 @@
 import { select } from 'd3-selection';
 import type {
+	CustomTopoIcon,
 	FelsTopoDocument,
 	FixPoint,
 	Outline,
@@ -7,15 +8,95 @@ import type {
 	Point2D,
 	Route,
 	TextLabel,
+	TopoOverlayImage,
 	Variant
 } from '@vorstieg/fels-types/types';
 
+export type { CustomTopoIcon, TopoOverlayImage };
 export { fixpointSymbols, topoSymbols } from './symbols.js';
+export {
+	buildCleanTopoSvgMarkup,
+	buildTopoGuidebookHtml,
+	exportTopoGuidebookPdf,
+	printTopoGuidebook,
+	type GuidebookExportOptions
+} from './guidebook.js';
+
+export const ROUTE_HALO_STROKE = 'rgba(255, 255, 255, 0.72)';
+export const ROUTE_LABEL_HALO_STROKE = 'rgba(255, 255, 255, 0.92)';
 
 type CanvasSize = { baseWidth?: number; baseHeight?: number };
 type RoutePath = Route | Pitch | Variant;
-type SymbolMeta = { id: string; width?: number; height?: number; icon?: string };
+export type SymbolMeta = {
+	id: string;
+	name?: string;
+	width?: number;
+	height?: number;
+	icon?: string;
+};
 type LineStyle = { stroke: string; width: number; dash: string | null };
+
+export function resolveSymbolMeta(
+	type: string,
+	symbols: SymbolMeta[] = [],
+	customIcons: CustomTopoIcon[] = []
+): SymbolMeta | undefined {
+	return (
+		symbols.find((candidate) => candidate.id === type) ||
+		customIcons.find((candidate) => candidate.id === type)
+	);
+}
+
+export function getOverlayImageMetrics(image: TopoOverlayImage) {
+	const width = Math.max(1, Number(image.width) || 1);
+	const height = Math.max(1, Number(image.height) || width);
+	const scale = typeof image.scale2D === 'number' ? image.scale2D : 1;
+	const scaleX = scale * (typeof image.scaleX2D === 'number' ? image.scaleX2D : 1);
+	const scaleY = scale * (typeof image.scaleY2D === 'number' ? image.scaleY2D : 1);
+	const opacity = Math.max(0, Math.min(1, image.opacity ?? 1));
+	return { width, height, scaleX, scaleY, opacity };
+}
+
+/**
+ * Computes the rendered SVG (x, y) and textAnchor for a route, pitch, or variant label.
+ * Always honors explicit `labelOffset2D`; defaults pitches to beside their midpoint so
+ * pitch labels do not collide with belay symbols at the pitch start.
+ */
+export function getRouteLabelPosition(
+	{
+		points2D,
+		kind = 'route',
+		labelOffset2D
+	}: {
+		points2D?: Point2D[] | null;
+		kind?: string;
+		labelOffset2D?: Point2D | null;
+	},
+	canvasSize: CanvasSize = {}
+): { x: number; y: number; textAnchor: 'start' | 'middle' } {
+	const { baseWidth, baseHeight } = normalizeCanvasSize(canvasSize);
+	if (!points2D?.length) return { x: 0, y: 0, textAnchor: 'middle' };
+	if (labelOffset2D) {
+		return {
+			x: (points2D[0][0] + labelOffset2D[0]) * baseWidth,
+			y: (points2D[0][1] + labelOffset2D[1]) * baseHeight,
+			textAnchor: 'middle'
+		};
+	}
+	if (kind === 'pitch' && points2D.length >= 2) {
+		const midIndex = Math.floor((points2D.length - 1) / 2);
+		const a = points2D[midIndex];
+		const b = points2D[Math.min(points2D.length - 1, midIndex + 1)];
+		const midX = ((a[0] + b[0]) / 2) * baseWidth;
+		const midY = ((a[1] + b[1]) / 2) * baseHeight;
+		return { x: midX + 14, y: midY, textAnchor: 'start' };
+	}
+	return {
+		x: points2D[0][0] * baseWidth,
+		y: points2D[0][1] * baseHeight + 10,
+		textAnchor: 'middle'
+	};
+}
 type RenderTopoSvgOptions = {
 	gElement: SVGGElement | null;
 	topo?: Partial<FelsTopoDocument>;
@@ -337,9 +418,11 @@ export function renderTopoSvg({
 		return result;
 	};
 	const background = layer('background-layer');
+	const imagesBehindLayer = layer('images-behind-layer');
 	const outlinesLayer = layer('outlines-layer');
 	const routesLayer = layer('routes-layer');
 	const symbolsLayer = layer('symbols-layer');
+	const imagesAboveLayer = layer('images-above-layer');
 	const textLayer = layer('text-layer');
 
 	background
@@ -354,6 +437,46 @@ export function renderTopoSvg({
 		.attr('width', baseWidth)
 		.attr('height', baseHeight)
 		.attr('preserveAspectRatio', `xMidYMid ${topo.backgroundFit === 'cover' ? 'slice' : 'meet'}`);
+
+	const visibleOverlayImages = (topo.overlayImages || []).filter(
+		(image): image is TopoOverlayImage =>
+			Boolean(image?.src && image?.position2D && image.visible !== false)
+	);
+	const behindImages = visibleOverlayImages.filter((image) => image.placement === 'behind');
+	const aboveImages = visibleOverlayImages.filter((image) => image.placement !== 'behind');
+	const renderOverlayBucket = (
+		targetLayer: ReturnType<typeof layer>,
+		bucket: TopoOverlayImage[]
+	) => {
+		targetLayer
+			.selectAll<SVGGElement, TopoOverlayImage>('g.overlay-image-group')
+			.data(bucket, (image, index) => image.id ?? index)
+			.join((enter) => {
+				const group = enter.append('g').attr('class', 'overlay-image-group');
+				group.append('image').attr('class', 'overlay-image-asset');
+				return group;
+			})
+			.attr(
+				'transform',
+				(image) =>
+					`translate(${image.position2D[0] * baseWidth}, ${image.position2D[1] * baseHeight}) rotate(${image.rotation2D || 0})`
+			)
+			.each(function (image) {
+				const { width, height, scaleX, scaleY, opacity } = getOverlayImageMetrics(image);
+				select(this)
+					.select('image.overlay-image-asset')
+					.attr('href', image.src)
+					.attr('width', width)
+					.attr('height', height)
+					.attr('x', -width / 2)
+					.attr('y', -height / 2)
+					.attr('opacity', opacity)
+					.attr('preserveAspectRatio', 'xMidYMid meet')
+					.attr('transform', `scale(${scaleX}, ${scaleY})`)
+					.style('pointer-events', 'none');
+			});
+	};
+	renderOverlayBucket(imagesBehindLayer, behindImages);
 
 	const outlines = (topo.outlines || []).map((outline, index) => ({
 		...outline,
@@ -422,17 +545,23 @@ export function renderTopoSvg({
 		.join((enter) => {
 			const group = enter.append('g').attr('class', 'route-group');
 			group.append('path').attr('class', 'hit-area');
+			group.append('path').attr('class', 'route-halo');
 			group.append('path').attr('class', 'visible-line');
 			group.append('text').attr('class', 'route-label');
 			return group;
 		});
+	const hasSelection = selectedRouteId != null;
 	groups.each(function (line) {
 		const group = select(this);
 		const highlighted = line.id === selectedRouteId || line.id === hoveredRouteId;
 		const style = getRouteLineStyle(
 			line.lineStyle || (line.kind === 'variant' ? 'variant' : 'red')
 		);
+		const pathD = line.path || `M ${line.points.replaceAll(' ', ' L ')}`;
+		const lineWidth = highlighted ? style.width + 2 : style.width;
+		const activeColor = highlighted ? '#3b82f6' : style.stroke;
 		group
+			.attr('opacity', hasSelection && !highlighted ? 0.42 : 1)
 			.on('click', (event) => {
 				event.stopPropagation();
 				onRouteSelect(line.route);
@@ -441,33 +570,70 @@ export function renderTopoSvg({
 			.on('mouseleave', () => onRouteHover(null));
 		group
 			.select('.hit-area')
-			.attr('d', line.path || `M ${line.points.replaceAll(' ', ' L ')}`)
+			.attr('d', pathD)
 			.attr('fill', 'none')
 			.attr('stroke', 'transparent')
 			.attr('stroke-width', getHitAreaSize(7))
 			.attr('stroke-linecap', 'round')
 			.attr('stroke-linejoin', 'round');
+		let halo = group.select<SVGPathElement>('.route-halo');
+		if (halo.empty()) halo = group.insert('path', '.visible-line').attr('class', 'route-halo');
+		halo
+			.attr('d', pathD)
+			.attr('fill', 'none')
+			.attr('stroke', ROUTE_HALO_STROKE)
+			.attr('stroke-width', lineWidth + 2.5)
+			.attr('stroke-dasharray', style.dash)
+			.attr('stroke-linecap', 'round')
+			.attr('stroke-linejoin', 'round')
+			.attr('pointer-events', 'none');
 		group
 			.select('.visible-line')
-			.attr('d', line.path || `M ${line.points.replaceAll(' ', ' L ')}`)
+			.attr('d', pathD)
 			.attr('fill', 'none')
-			.attr('stroke', highlighted ? '#3b82f6' : style.stroke)
-			.attr('stroke-width', highlighted ? style.width + 2 : style.width)
+			.attr('stroke', activeColor)
+			.attr('stroke-width', lineWidth)
 			.attr('stroke-dasharray', style.dash)
 			.attr('stroke-linecap', 'round')
 			.attr('stroke-linejoin', 'round');
-		const offset = line.labelOffset2D || [0, 10 / baseHeight];
+
+		const labelPos = getRouteLabelPosition(line, size);
+		const labelText = String(line.label ?? '');
+		const isNumericBadge = /^\d{1,3}$/.test(labelText);
+		const badgeWidth = Math.max(22, labelText.length * 10 + 12);
+		const badgeHeight = 22;
+		group
+			.selectAll<SVGRectElement, string>('rect.route-label-badge')
+			.data(isNumericBadge ? [labelText] : [])
+			.join((enter) => enter.insert('rect', '.route-label').attr('class', 'route-label-badge'))
+			.attr('x', labelPos.x - badgeWidth / 2)
+			.attr('y', labelPos.y - badgeHeight / 2)
+			.attr('width', badgeWidth)
+			.attr('height', badgeHeight)
+			.attr('rx', badgeHeight / 2)
+			.attr('fill', '#ffffff')
+			.attr('stroke', activeColor)
+			.attr('stroke-width', highlighted ? 2.5 : 2)
+			.attr('pointer-events', 'none');
+
 		group
 			.select('.route-label')
-			.attr('x', (line.points2D[0][0] + offset[0]) * baseWidth)
-			.attr('y', (line.points2D[0][1] + offset[1]) * baseHeight)
-			.attr('font-size', 20)
+			.attr('x', labelPos.x)
+			.attr('y', labelPos.y)
+			.attr('font-size', isNumericBadge ? 14 : 17)
 			.attr('font-weight', 'bold')
-			.attr('text-anchor', 'middle')
-			.attr('fill', highlighted ? '#3b82f6' : style.stroke)
-			.text(line.label);
+			.attr('text-anchor', labelPos.textAnchor)
+			.attr('dominant-baseline', isNumericBadge ? 'central' : 'auto')
+			.attr('fill', activeColor)
+			.attr('stroke', ROUTE_LABEL_HALO_STROKE)
+			.attr('stroke-width', isNumericBadge ? 0 : 4)
+			.attr('stroke-linejoin', 'round')
+			.attr('paint-order', 'stroke fill')
+			.text(labelText);
+		if (highlighted) group.raise();
 	});
 
+	const customIcons = topo.customIcons || [];
 	const positionedSymbols = (topo.fixPoints || []).filter(
 		(symbol): symbol is FixPoint & { position2D: Point2D } => Boolean(symbol.position2D)
 	);
@@ -484,16 +650,20 @@ export function renderTopoSvg({
 			return `translate(${symbol.position2D[0] * baseWidth}, ${symbol.position2D[1] * baseHeight}) rotate(${symbol.rotation2D || 0}) scale(${scale * (symbol.scaleX2D || 1)}, ${scale * (symbol.scaleY2D || 1)})`;
 		})
 		.each(function (symbol) {
-			const meta = symbols.find((candidate) => candidate.id === symbol.type);
+			const meta = resolveSymbolMeta(symbol.type, symbols, customIcons);
 			const width = meta?.width || 24;
+			const height = meta?.height || width;
 			select(this)
 				.select('image')
 				.attr('width', width)
-				.attr('height', meta?.height || width)
+				.attr('height', height)
 				.attr('x', -width / 2)
-				.attr('y', -(meta?.height || width) / 2)
+				.attr('y', -height / 2)
+				.attr('preserveAspectRatio', 'xMidYMid meet')
 				.attr('href', meta?.icon || symbolHref(symbol.type));
 		});
+
+	renderOverlayBucket(imagesAboveLayer, aboveImages);
 
 	const positionedLabels = (topo.textLabels || []).filter(
 		(label): label is TextLabel & { position2D: Point2D } => Boolean(label.position2D)
@@ -503,11 +673,12 @@ export function renderTopoSvg({
 		.data(positionedLabels, (label, index) => label.id ?? index)
 		.join('g')
 		.attr('class', 'text-label-group')
-		.attr(
-			'transform',
-			(label) =>
-				`translate(${label.position2D[0] * baseWidth}, ${label.position2D[1] * baseHeight})`
-		);
+		.attr('transform', (label) => {
+			const x = label.position2D[0] * baseWidth;
+			const y = label.position2D[1] * baseHeight;
+			const rotation = Number(label.rotation2D) || 0;
+			return rotation ? `translate(${x}, ${y}) rotate(${rotation})` : `translate(${x}, ${y})`;
+		});
 
 	textGroups.each(function (label) {
 		const style = getTextLabelStyle(label);

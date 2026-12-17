@@ -18,6 +18,8 @@ type RenderTextLabelsInput = Pick<
 	| 'canvasInput'
 	| 'textTool'
 	| 'onTextMouseDown'
+	| 'layerStates'
+	| 'previewMode'
 >;
 
 type TextLabelBounds = { x: number; y: number; width: number; height: number };
@@ -52,8 +54,15 @@ export function renderTextLabelsLayer({
 	isSelected,
 	canvasInput,
 	textTool,
-	onTextMouseDown
+	onTextMouseDown,
+	layerStates,
+	previewMode = false
 }: RenderTextLabelsInput): void {
+	const textLayerState = layerStates?.text ?? { visible: true, locked: false };
+	layers.text.style('display', textLayerState.visible ? null : 'none');
+	if (!textLayerState.visible) return;
+	const canInteract =
+		!previewMode && !textLayerState.locked && ['select', 'text', 'eraser'].includes(activeTool);
 	const labels = topo.textLabels || [];
 	const groups = layers.text
 		.selectAll<SVGGElement, TextLabel>('g.text-label-group')
@@ -67,7 +76,7 @@ export function renderTextLabelsLayer({
 				`translate(${(label.position2D?.[0] || 0) * baseWidth}, ${(label.position2D?.[1] || 0) * baseHeight})`
 		)
 		.style('touch-action', 'none')
-		.style('pointer-events', ['select', 'text', 'eraser'].includes(activeTool) ? 'auto' : 'none')
+		.style('pointer-events', canInteract ? 'auto' : 'none')
 		.on('mousedown', (event, label) => {
 			if (activeTool === 'text') {
 				event.stopPropagation();

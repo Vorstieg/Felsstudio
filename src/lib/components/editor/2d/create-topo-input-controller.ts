@@ -49,11 +49,14 @@ type TopoInputControllerOptions = {
 		};
 		symbol?: { onMouseMove: (event: InputSourceEvent, mouse: InteractionPoint) => unknown };
 	};
+	onDoubleClickFinish?: () => boolean | void;
 };
 
 const EDIT_TOOLS = new Set(['symbolEdit', 'routeEdit', 'outlineEdit']);
 const DUPLICATE_DOWN_MS = 700;
 const DUPLICATE_DOWN_TOPO_DISTANCE = 0.003;
+const DOUBLE_CLICK_MS = 380;
+const DOUBLE_CLICK_TOPO_DISTANCE = 0.012;
 
 /** Owns the normalized pointer lifecycle and editing interactions for the 2D editor. */
 export function createTopoInputController({
@@ -64,9 +67,33 @@ export function createTopoInputController({
 	getEditablePath,
 	snapRoutePoint,
 	referenceFixpoint,
-	editTools
+	editTools,
+	onDoubleClickFinish
 }: TopoInputControllerOptions) {
-	let lastCanvasDown: { time: number; activeTool: string; point: InteractionPoint } | null = null;
+	let lastCanvasDown: {
+		time: number;
+		activeTool: string;
+		point: InteractionPoint;
+		isTouch: boolean;
+	} | null = null;
+
+	function isDesktopDoubleClickFinish(input: NormalizedInput) {
+		if (input.isTouch || !onDoubleClickFinish) return false;
+		const activeTool = editor.ui.activeTool;
+		if (!['route', 'multipitch', 'outline'].includes(activeTool)) return false;
+		const last = lastCanvasDown;
+		const now = Date.now();
+		if (
+			!last ||
+			last.isTouch ||
+			now - last.time > DOUBLE_CLICK_MS ||
+			last.activeTool !== activeTool
+		)
+			return false;
+		const dx = input.point.x - last.point.x;
+		const dy = input.point.y - last.point.y;
+		return Math.hypot(dx, dy) < DOUBLE_CLICK_TOPO_DISTANCE;
+	}
 
 	function isRapidDuplicateDown(input: NormalizedInput) {
 		const activeTool = editor.ui.activeTool;
@@ -80,12 +107,26 @@ export function createTopoInputController({
 	}
 
 	function markCanvasDown(input: NormalizedInput) {
-		lastCanvasDown = { time: Date.now(), activeTool: editor.ui.activeTool, point: input.point };
+		lastCanvasDown = {
+			time: Date.now(),
+			activeTool: editor.ui.activeTool,
+			point: input.point,
+			isTouch: input.isTouch
+		};
 	}
 
 	function down(input: NormalizedInput | null) {
 		if (!input || (input.button !== 0 && !input.isTouch)) return;
 		const { point, sourceEvent: event } = input;
+		if (isDesktopDoubleClickFinish(input)) {
+			const finished = onDoubleClickFinish?.();
+			if (finished !== false) {
+				event.preventDefault?.();
+				event.stopPropagation?.();
+				lastCanvasDown = null;
+				return;
+			}
+		}
 		if (isRapidDuplicateDown(input)) {
 			event.preventDefault?.();
 			event.stopPropagation?.();
@@ -153,6 +194,12 @@ export function createTopoInputController({
 					const label = (editor.topo.textLabels || []).find((item) => item.id === textId);
 					if (label) label.position2D = [startPos[0] + deltaX, startPos[1] + deltaY];
 				});
+				interaction.items.images?.forEach(({ imageId, startPos }) => {
+					const img = (editor.topo.overlayImages || []).find(
+						(item) => String(item.id) === String(imageId)
+					);
+					if (img) img.position2D = [startPos[0] + deltaX, startPos[1] + deltaY];
+				});
 			});
 			return;
 		}
@@ -204,6 +251,61 @@ export function createTopoInputController({
 			return;
 		}
 
+		if (
+			interaction.kind === 'move-image' ||
+			interaction.kind === 'rotate-image' ||
+			interaction.kind === 'scale-image' ||
+			interaction.kind === 'scale-image-x' ||
+			interaction.kind === 'scale-image-y'
+		) {
+			const img = (editor.topo.overlayImages || []).find(
+				(item) => String(item.id) === String(interaction.id)
+			);
+			if (!img?.position2D) return;
+			const { baseWidth = 1000, baseHeight = 667 } = getCanvasSize?.() ?? {};
+			if (interaction.kind === 'move-image') {
+				editor.mutateDocument(() => {
+					img.position2D = [
+						interaction.startPosition[0] + mouse.x - interaction.startMouse.x,
+						interaction.startPosition[1] + mouse.y - interaction.startMouse.y
+					];
+				});
+				return;
+			}
+			const dx = (mouse.x - img.position2D[0]) * baseWidth;
+			const dy = (mouse.y - img.position2D[1]) * baseHeight;
+			if (interaction.kind === 'rotate-image') {
+				let angle = (((Math.atan2(dy, dx) * (180 / Math.PI) + 90) % 360) + 360) % 360;
+				if (editor.ui.isShiftPressed) angle = Math.round(angle / 15) * 15;
+				editor.mutateDocument(() => {
+					img.rotation2D = angle;
+				});
+				return;
+			}
+			const rad = -((img.rotation2D || 0) * Math.PI) / 180;
+			const lx = dx * Math.cos(rad) - dy * Math.sin(rad);
+			const ly = dx * Math.sin(rad) + dy * Math.cos(rad);
+			if (interaction.startDist > 0) {
+				const dist =
+					interaction.axis === 'x'
+						? Math.abs(lx)
+						: interaction.axis === 'y'
+							? Math.abs(ly)
+							: Math.hypot(lx, ly);
+				const sign = interaction.startScale < 0 ? -1 : 1;
+				const nextMag = Math.max(
+					0.1,
+					Math.min(8, Math.abs(interaction.startScale) * (dist / interaction.startDist))
+				);
+				editor.mutateDocument(() => {
+					if (interaction.axis === 'x') img.scaleX2D = sign * nextMag;
+					else if (interaction.axis === 'y') img.scaleY2D = sign * nextMag;
+					else img.scale2D = nextMag;
+				});
+			}
+			return;
+		}
+
 		if (interaction.kind === 'move-route-label') {
 			editor.moveRouteLabel(interaction.routeId, interaction, mouse);
 		}
@@ -231,10 +333,20 @@ export function createTopoInputController({
 				if (routePoints.length) editor.selectRoutePoints(routePoints, interaction.mode);
 				else {
 					editor.selectRoutePoints([], 'replace');
-					editor.selectItems(
-						getRegionSelection(editor.topo, region, getCanvasSize?.() ?? {}),
-						interaction.mode
+					const layers = editor.ui.layers;
+					const filtered = getRegionSelection(editor.topo, region, getCanvasSize?.() ?? {}).filter(
+						(item) => {
+							if (!layers) return true;
+							if (item.type === 'route') return layers.routes.visible && !layers.routes.locked;
+							if (item.type === 'outline')
+								return layers.outlines.visible && !layers.outlines.locked;
+							if (item.type === 'symbol') return layers.symbols.visible && !layers.symbols.locked;
+							if (item.type === 'text') return layers.text.visible && !layers.text.locked;
+							if (item.type === 'image') return layers.images.visible && !layers.images.locked;
+							return true;
+						}
 					);
+					editor.selectItems(filtered, interaction.mode);
 				}
 			} else if (interaction.mode === 'replace') {
 				editor.clearSelection();

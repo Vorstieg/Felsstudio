@@ -4,30 +4,59 @@ import { fileUrl, writeFile, writeJson } from '$lib/api/felslager';
 import { draftsState } from '$lib/state/drafts.svelte';
 import { workspaceNodes } from '$lib/state/shared-draft';
 import { workspaceNodeDocumentPaths } from './workspace-paths';
+import {
+	isLocalMediaUrl,
+	normalizeImageMimeType,
+	topoBackgroundAssetPath,
+	topoCustomIconAssetPath,
+	topoOverlayImageAssetPath
+} from './topo-asset-paths';
 import type { Topo2DEditorDocument } from '$lib/state/topo-2d-editor-initial-state';
 import type { FelsTopoDocument } from '@vorstieg/fels-types/types';
 
-/** Preview URLs belong to the browser and must never be written into production JSON. */
+async function readLocalAssetBlob(url: string) {
+	const response = await fetch(url);
+	if (!response.ok) throw new Error(get(_)('editor.error_could_not_read_the_topo_background'));
+	const blob = await response.blob();
+	return { blob, mimeType: normalizeImageMimeType(blob.type, url) };
+}
+
+/** Preview URLs and inline data URIs belong to the browser and are published as standalone files. */
 export async function publishTopoDocument(
 	path: string,
 	topo: FelsTopoDocument | Topo2DEditorDocument
 ) {
-	const document = { ...topo };
-	if (document.image2D?.startsWith('blob:')) {
-		const response = await fetch(document.image2D);
-		if (!response.ok) throw new Error(get(_)('editor.error_could_not_read_the_topo_background'));
-		const blob = await response.blob();
-		const extension =
-			(
-				{
-					'image/png': 'png',
-					'image/webp': 'webp',
-					'image/jpeg': 'jpg'
-				} as Record<string, string>
-			)[blob.type] || 'png';
-		const imagePath = path.replace(/-topo\.json$/, `-background.${extension}`);
-		await writeFile(imagePath, blob, blob.type);
+	const source = topo as Topo2DEditorDocument;
+	const document: Topo2DEditorDocument = {
+		...source,
+		...(source.customIcons ? { customIcons: source.customIcons.map((icon) => ({ ...icon })) } : {}),
+		...(source.overlayImages
+			? { overlayImages: source.overlayImages.map((image) => ({ ...image })) }
+			: {})
+	};
+	if (isLocalMediaUrl(document.image2D)) {
+		const { blob, mimeType } = await readLocalAssetBlob(document.image2D);
+		const imagePath = topoBackgroundAssetPath(path, mimeType);
+		await writeFile(imagePath, blob, mimeType);
 		document.image2D = fileUrl(imagePath);
+	}
+	if (document.customIcons?.length) {
+		for (const icon of document.customIcons) {
+			if (!isLocalMediaUrl(icon.icon)) continue;
+			const { blob, mimeType } = await readLocalAssetBlob(icon.icon);
+			const iconPath = topoCustomIconAssetPath(path, icon.id, mimeType);
+			await writeFile(iconPath, blob, mimeType);
+			icon.icon = fileUrl(iconPath);
+		}
+	}
+	if (document.overlayImages?.length) {
+		for (const image of document.overlayImages) {
+			if (!isLocalMediaUrl(image.src)) continue;
+			const { blob, mimeType } = await readLocalAssetBlob(image.src);
+			const overlayPath = topoOverlayImageAssetPath(path, image.id, mimeType);
+			await writeFile(overlayPath, blob, mimeType);
+			image.src = fileUrl(overlayPath);
+		}
 	}
 	return writeJson(path, document);
 }

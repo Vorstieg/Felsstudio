@@ -1,4 +1,4 @@
-import { topoSymbols } from '@vorstieg/topo-renderer';
+import { resolveSymbolMeta, topoSymbols } from '@vorstieg/topo-renderer';
 import type { TopoRenderContext } from './topo-render-context.ts';
 
 type RenderSymbolsInput = Pick<
@@ -15,6 +15,8 @@ type RenderSymbolsInput = Pick<
 	| 'basePath'
 	| 'onObjectMouseDown'
 	| 'onObjectClick'
+	| 'layerStates'
+	| 'previewMode'
 >;
 
 /** Renders fixed-point symbols and their selection transform gizmos. */
@@ -30,15 +32,22 @@ export function renderSymbolsLayer({
 	editTools,
 	basePath: base,
 	onObjectMouseDown: handleObjectMouseDown,
-	onObjectClick: handleObjectClick
+	onObjectClick: handleObjectClick,
+	layerStates,
+	previewMode = false
 }: RenderSymbolsInput): void {
 	const symbolEditTool = editTools?.symbol;
+	const symbolLayerState = layerStates?.symbols ?? { visible: true, locked: false };
 	const symbolsLayer = layers.symbols;
+	symbolsLayer.style('display', symbolLayerState.visible ? null : 'none');
+	if (!symbolLayerState.visible) return;
 	const symbols = topo.fixPoints || [];
 	const hasSelectedRouteOrOutline =
 		topo.routes.some((route) => isSelected('route', route.id)) ||
 		topo.outlines.some((outline) => isSelected('outline', outline.id));
 	const symbolsSelectable =
+		!previewMode &&
+		!symbolLayerState.locked &&
 		!hasSelectedRouteOrOutline &&
 		(activeTool === 'select' || activeTool === 'eraser' || activeTool === symbolEditTool?.id);
 	// 5. Symbols (FixPoints) Rendering
@@ -107,6 +116,9 @@ export function renderSymbolsLayer({
 			handleObjectClick(e, 'symbol', d.id);
 		});
 
+	const findSymbolMeta = (type: string) =>
+		resolveSymbolMeta(type, topoSymbols, topo.customIcons || []);
+
 	// Symbol Icon
 	symbolGroups
 		.selectAll<SVGImageElement, (typeof symbols)[number]>('image.symbol-icon')
@@ -117,23 +129,23 @@ export function renderSymbolsLayer({
 			(exit) => exit.remove()
 		)
 		.attr('width', (d) => {
-			const meta = topoSymbols.find((s) => s.id === d.type);
+			const meta = findSymbolMeta(d.type);
 			return meta?.width || 24;
 		})
 		.attr('height', (d) => {
-			const meta = topoSymbols.find((s) => s.id === d.type);
+			const meta = findSymbolMeta(d.type);
 			return meta?.height || 24;
 		})
 		.attr('x', (d) => {
-			const meta = topoSymbols.find((s) => s.id === d.type);
+			const meta = findSymbolMeta(d.type);
 			return -(meta?.width || 24) / 2;
 		})
 		.attr('y', (d) => {
-			const meta = topoSymbols.find((s) => s.id === d.type);
+			const meta = findSymbolMeta(d.type);
 			return -(meta?.height || 24) / 2;
 		})
 		.attr('href', (d) => {
-			const meta = topoSymbols.find((s) => s.id === d.type);
+			const meta = findSymbolMeta(d.type);
 			return meta?.icon || `${base}/icons/topo-symbols/${d.type}.svg`;
 		})
 		.attr('transform', (d) => {
@@ -144,5 +156,10 @@ export function renderSymbolsLayer({
 		})
 		.style('pointer-events', symbolsSelectable ? 'all' : 'none');
 
-	symbolEditTool?.render({ symbolGroups, activeTool, selectedSymbolInstance, canvasInput });
+	symbolEditTool?.render({
+		symbolGroups,
+		activeTool: symbolsSelectable ? activeTool : '',
+		selectedSymbolInstance: previewMode || symbolLayerState.locked ? null : selectedSymbolInstance,
+		canvasInput
+	});
 }

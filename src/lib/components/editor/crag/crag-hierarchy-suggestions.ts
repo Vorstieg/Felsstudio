@@ -9,7 +9,7 @@ export type HierarchyManifestEntry = Pick<FelsEntry, 'geometry'> & {
 	};
 };
 
-export type HierarchySuggestionSource = 'polygon' | 'geocoder';
+export type HierarchySuggestionSource = 'polygon' | 'proximity' | 'geocoder';
 
 export type HierarchySuggestion = {
 	parentPath: string;
@@ -42,7 +42,7 @@ type GeocoderResponse = { features?: GeocoderFeature[] };
 const ALLOWED_PARENT_KINDS: Record<string, readonly EntryKind[]> = {
 	sector: ['crag', 'area', 'region', 'country'],
 	crag: ['area', 'region', 'country'],
-	area: ['region', 'country'],
+	area: ['area', 'region', 'country'],
 	region: ['country'],
 	country: []
 };
@@ -57,10 +57,20 @@ const KIND_SPECIFICITY: Record<string, number> = {
 const SUFFICIENT_POLYGON_KINDS: Record<string, readonly EntryKind[]> = {
 	sector: ['crag', 'area'],
 	crag: ['area', 'region'],
-	area: ['region'],
+	area: ['area', 'region'],
 	region: ['country'],
 	country: []
 };
+
+const MAX_SUGGESTIONS = 5;
+const AREA_POINT_PROXIMITY_KM = 2.5;
+const AREA_POLYGON_BORDER_PROXIMITY_KM = 1.0;
+const SUBAREA_CLUSTER_PROXIMITY_KM = 0.75;
+const AREA_HULL_MAX_NEAREST_KM = 5.0;
+const SUBAREA_HULL_MAX_NEAREST_KM = 1.5;
+const CRAG_POINT_PROXIMITY_KM = 0.35;
+const CRAG_POLYGON_BORDER_PROXIMITY_KM = 0.25;
+const HULL_EFFECTIVE_DISTANCE_CAP_KM = 0.25;
 
 const EUROPE_CODES = new Set([
 	'AD',
@@ -250,15 +260,116 @@ function isPolygonGeometry(geometry: FelsEntry['geometry'] | null | undefined): 
 	);
 }
 
-function inferManifestEntryKind(entry: HierarchyManifestEntry): EntryKind | null {
-	if (entry.properties?.kind) return entry.properties.kind;
-	const depth = pathDepth(entry.entryPath);
+function isPointGeometry(geometry: FelsEntry['geometry'] | null | undefined): boolean {
+	return geometry?.type === 'Point' && isValidCoordinate(geometry.coordinates as [number, number]);
+}
+
+function collectAncestorPaths(path: string, minDepth = 4): string[] {
+	const parts = normalizePath(path).split('/').filter(Boolean);
+	const ancestors: string[] = [];
+	for (let depth = minDepth; depth < parts.length; depth++) {
+		ancestors.push(parts.slice(0, depth).join('/'));
+	}
+	return ancestors;
+}
+
+function buildAreaContainerSets(manifestEntries: readonly HierarchyManifestEntry[]): {
+	explicitAreaContainers: Set<string>;
+	anyNonSectorContainers: Set<string>;
+} {
+	const explicitAreaContainers = new Set<string>();
+	const anyNonSectorContainers = new Set<string>();
+
+	for (const entry of manifestEntries) {
+		const path = normalizePath(entry.entryPath);
+		if (!path) continue;
+		const depth = pathDepth(path);
+		const explicitKind = entry.properties?.kind;
+		const isExplicitSector = explicitKind === 'sector';
+		const isExplicitNonSector = explicitKind === 'area' || explicitKind === 'crag';
+
+		for (const ancestor of collectAncestorPaths(path, 4)) {
+			const ancestorDepth = pathDepth(ancestor);
+			if (!isExplicitSector) {
+				anyNonSectorContainers.add(ancestor);
+			}
+			// Treat an explicit `crag` as an area container only if it holds explicit crag/area
+			// children or grandchildren (never when it only holds direct sector children).
+			if (isExplicitNonSector || depth >= ancestorDepth + 2) {
+				explicitAreaContainers.add(ancestor);
+			}
+		}
+	}
+
+	return { explicitAreaContainers, anyNonSectorContainers };
+}
+
+function inferManifestEntryKind(
+	entry: HierarchyManifestEntry,
+	containers?: {
+		explicitAreaContainers: ReadonlySet<string>;
+		anyNonSectorContainers: ReadonlySet<string>;
+	}
+): EntryKind | null {
+	const path = normalizePath(entry.entryPath);
+	const explicitKind = entry.properties?.kind;
+	if (explicitKind) {
+		if (explicitKind === 'crag' && containers?.explicitAreaContainers.has(path)) {
+			return 'area';
+		}
+		return explicitKind;
+	}
+	const depth = pathDepth(path);
 	if (depth === 2) return 'country';
 	if (depth === 3) return 'region';
-	if (depth >= 4 && depth <= 5 && (!entry.properties?.type || entry.properties.type.length === 0)) {
+	if (
+		depth >= 4 &&
+		(!entry.properties?.type ||
+			entry.properties.type.length === 0 ||
+			containers?.anyNonSectorContainers.has(path))
+	) {
 		return 'area';
 	}
 	return depth >= 4 ? 'crag' : null;
+}
+
+function distanceToGeometryKm(
+	point: ReturnType<typeof turf.point>,
+	geometry: FelsEntry['geometry'] | null | undefined
+): number | null {
+	if (!geometry) return null;
+	try {
+		if (isPointGeometry(geometry)) {
+			const coords = geometry.coordinates as [number, number];
+			const km = turf.distance(point, turf.point(coords), { units: 'kilometers' });
+			return Number.isFinite(km) ? Math.max(0, km) : null;
+		}
+		if (isPolygonGeometry(geometry)) {
+			const km = turf.pointToPolygonDistance(point, geometry as never, { units: 'kilometers' });
+			return Number.isFinite(km) ? Math.max(0, km) : null;
+		}
+	} catch {
+		// Skip malformed geometries safely.
+	}
+	return null;
+}
+
+function collectSampleCoordinates(
+	geometry: FelsEntry['geometry'] | null | undefined
+): [number, number][] {
+	if (!geometry) return [];
+	if (isPointGeometry(geometry)) {
+		return [geometry.coordinates as [number, number]];
+	}
+	if (!isPolygonGeometry(geometry)) return [];
+	try {
+		const center = turf.centroid(geometry as never);
+		const coords = center?.geometry?.coordinates as [number, number] | undefined;
+		if (isValidCoordinate(coords)) return [coords];
+	} catch {
+		// Skip malformed polygon geometries safely.
+	}
+	return [];
 }
 
 /** Tier 1: Exact point-in-polygon containment against existing manifest polygons. */
@@ -275,6 +386,7 @@ export function findPolygonHierarchySuggestions({
 }): HierarchySuggestion[] {
 	if (!isValidCoordinate(coordinates)) return [];
 	const allowed = ALLOWED_PARENT_KINDS[entryKind || 'crag'] ?? ALLOWED_PARENT_KINDS.crag;
+	const containers = buildAreaContainerSets(manifestEntries);
 
 	const point = turf.point(coordinates);
 	const matches: Array<{
@@ -291,7 +403,7 @@ export function findPolygonHierarchySuggestions({
 		if (!path || isExcludedPath(path, excludePath)) continue;
 		const depth = pathDepth(path);
 		const isContinent = depth === 1;
-		const kind = inferManifestEntryKind(entry);
+		const kind = inferManifestEntryKind(entry, containers);
 		if (!isContinent && (!kind || !allowed.includes(kind))) continue;
 		if (isContinent && (entryKind || 'crag') === 'sector' && !allowed.length) continue;
 		if (!isPolygonGeometry(entry.geometry)) continue;
@@ -333,6 +445,239 @@ export function findPolygonHierarchySuggestions({
 		});
 	}
 	return suggestions;
+}
+
+/** Tier 2: Detect smaller local areas (point areas, near polygon edges, or descendant crag clusters). */
+export function findNearbyAreaHierarchySuggestions({
+	coordinates,
+	entryKind,
+	manifestEntries = [],
+	excludePath = null,
+	requiredPrefix = null,
+	excludePaths = []
+}: {
+	coordinates: [number, number] | null | undefined;
+	entryKind?: string | null;
+	manifestEntries?: readonly HierarchyManifestEntry[];
+	excludePath?: string | null;
+	requiredPrefix?: string | null;
+	excludePaths?: Iterable<string>;
+}): HierarchySuggestion[] {
+	if (!isValidCoordinate(coordinates)) return [];
+	const normalizedKind = entryKind || 'crag';
+	if (normalizedKind === 'country' || normalizedKind === 'region') return [];
+
+	const allowed = ALLOWED_PARENT_KINDS[normalizedKind] ?? ALLOWED_PARENT_KINDS.crag;
+	const containers = buildAreaContainerSets(manifestEntries);
+	const normalizedPrefix = normalizePath(requiredPrefix || '');
+	const alreadyMatched = new Set(Array.from(excludePaths, (p) => normalizePath(p)).filter(Boolean));
+	const point = turf.point(coordinates);
+
+	const entryByPath = new Map<string, HierarchyManifestEntry>();
+	const inferredKindByPath = new Map<string, EntryKind | null>();
+	for (const entry of manifestEntries) {
+		const path = normalizePath(entry.entryPath);
+		if (!path) continue;
+		entryByPath.set(path, entry);
+		inferredKindByPath.set(path, inferManifestEntryKind(entry, containers));
+	}
+
+	type CandidateMetrics = {
+		path: string;
+		kind: EntryKind;
+		label: string;
+		depth: number;
+		directDistanceKm: number | null;
+		directIsPolygon: boolean;
+		nearestDescendantKm: number | null;
+		descendantPoints: [number, number][];
+		hasNonSectorDescendant: boolean;
+	};
+
+	const candidates = new Map<string, CandidateMetrics>();
+
+	function isEligiblePath(path: string): boolean {
+		if (!path || pathDepth(path) < 4) return false;
+		if (alreadyMatched.has(path) || isExcludedPath(path, excludePath)) return false;
+		if (normalizedPrefix && !path.startsWith(`${normalizedPrefix}/`)) return false;
+		return true;
+	}
+
+	function ensureCandidate(path: string): CandidateMetrics | null {
+		if (!isEligiblePath(path)) return null;
+		const existing = candidates.get(path);
+		if (existing) return existing;
+
+		const entry = entryByPath.get(path);
+		const kind = entry ? (inferredKindByPath.get(path) ?? null) : 'area';
+		if (!kind || !allowed.includes(kind)) return null;
+		if (kind !== 'area' && kind !== 'crag') return null;
+
+		const fallbackName = path.split('/').at(-1) || path;
+		const metric: CandidateMetrics = {
+			path,
+			kind,
+			label: entry?.properties?.name || fallbackName,
+			depth: pathDepth(path),
+			directDistanceKm: null,
+			directIsPolygon: false,
+			nearestDescendantKm: null,
+			descendantPoints: [],
+			hasNonSectorDescendant: false
+		};
+		candidates.set(path, metric);
+		return metric;
+	}
+
+	// 1. Direct geometry distance for smaller area / crag manifest entries.
+	for (const entry of manifestEntries) {
+		const path = normalizePath(entry.entryPath);
+		if (!isEligiblePath(path)) continue;
+		const kind = inferredKindByPath.get(path) ?? null;
+		if (!kind || !allowed.includes(kind)) continue;
+		if (kind !== 'area' && kind !== 'crag') continue;
+
+		const km = distanceToGeometryKm(point, entry.geometry);
+		if (km === null) continue;
+		const candidate = ensureCandidate(path);
+		if (!candidate) continue;
+		candidate.directDistanceKm = km;
+		candidate.directIsPolygon = isPolygonGeometry(entry.geometry);
+	}
+
+	// 2. Descendant spatial cluster metrics for ancestor folders at depth >= 4.
+	for (const entry of manifestEntries) {
+		const path = normalizePath(entry.entryPath);
+		if (!path || isExcludedPath(path, excludePath)) continue;
+		const km = distanceToGeometryKm(point, entry.geometry);
+		if (km === null) continue;
+
+		const sampleCoords = collectSampleCoordinates(entry.geometry);
+		const childKind = inferredKindByPath.get(path);
+		const isNonSector = childKind !== 'sector';
+
+		for (const ancestor of collectAncestorPaths(path, 4)) {
+			const candidate = ensureCandidate(ancestor);
+			if (!candidate) continue;
+			if (isNonSector) candidate.hasNonSectorDescendant = true;
+			if (candidate.nearestDescendantKm === null || km < candidate.nearestDescendantKm) {
+				candidate.nearestDescendantKm = km;
+			}
+			for (const coord of sampleCoords) {
+				candidate.descendantPoints.push(coord);
+			}
+		}
+	}
+
+	const matches: Array<{
+		path: string;
+		label: string;
+		kind: EntryKind;
+		kindRank: number;
+		depth: number;
+		effectiveDistanceKm: number;
+		rawDistanceKm: number;
+	}> = [];
+
+	for (const candidate of candidates.values()) {
+		// Folder-only ancestors (no manifest entry of their own) only qualify for crag/area entries
+		// when they actually contain non-sector descendants.
+		if (
+			!entryByPath.has(candidate.path) &&
+			normalizedKind !== 'sector' &&
+			!candidate.hasNonSectorDescendant
+		) {
+			continue;
+		}
+
+		const isMicroSubArea = candidate.kind === 'area' && candidate.depth >= 6;
+		const maxDirectKm =
+			candidate.kind === 'crag'
+				? candidate.directIsPolygon
+					? CRAG_POLYGON_BORDER_PROXIMITY_KM
+					: CRAG_POINT_PROXIMITY_KM
+				: candidate.directIsPolygon
+					? AREA_POLYGON_BORDER_PROXIMITY_KM
+					: isMicroSubArea
+						? SUBAREA_CLUSTER_PROXIMITY_KM
+						: AREA_POINT_PROXIMITY_KM;
+
+		const maxClusterKm =
+			candidate.kind === 'crag'
+				? CRAG_POINT_PROXIMITY_KM
+				: isMicroSubArea
+					? SUBAREA_CLUSTER_PROXIMITY_KM
+					: AREA_POINT_PROXIMITY_KM;
+
+		const maxHullNearestKm =
+			candidate.kind === 'crag'
+				? CRAG_POINT_PROXIMITY_KM
+				: isMicroSubArea
+					? SUBAREA_HULL_MAX_NEAREST_KM
+					: AREA_HULL_MAX_NEAREST_KM;
+
+		let insideHull = false;
+		if (
+			candidate.kind === 'area' &&
+			candidate.nearestDescendantKm !== null &&
+			candidate.nearestDescendantKm <= maxHullNearestKm &&
+			candidate.descendantPoints.length >= 3
+		) {
+			try {
+				const hull = turf.convex(
+					turf.featureCollection(candidate.descendantPoints.map((coord) => turf.point(coord)))
+				);
+				if (hull && turf.booleanPointInPolygon(point, hull)) {
+					insideHull = true;
+				}
+			} catch {
+				// Ignore collinear/degenerate hulls safely.
+			}
+		}
+
+		const directMatched =
+			candidate.directDistanceKm !== null && candidate.directDistanceKm <= maxDirectKm;
+		const clusterMatched =
+			candidate.nearestDescendantKm !== null && candidate.nearestDescendantKm <= maxClusterKm;
+
+		if (!directMatched && !clusterMatched && !insideHull) continue;
+
+		const distances = [candidate.directDistanceKm, candidate.nearestDescendantKm].filter(
+			(value): value is number => value !== null
+		);
+		const rawDistanceKm = distances.length > 0 ? Math.min(...distances) : Number.MAX_SAFE_INTEGER;
+		const effectiveDistanceKm = insideHull
+			? Math.min(rawDistanceKm, HULL_EFFECTIVE_DISTANCE_CAP_KM)
+			: rawDistanceKm;
+
+		matches.push({
+			path: candidate.path,
+			label: candidate.label,
+			kind: candidate.kind,
+			kindRank: KIND_SPECIFICITY[candidate.kind] || 0,
+			depth: candidate.depth,
+			effectiveDistanceKm,
+			rawDistanceKm
+		});
+	}
+
+	matches.sort((a, b) => {
+		if (b.kindRank !== a.kindRank) return b.kindRank - a.kindRank;
+		const aBucket = Math.round(a.effectiveDistanceKm * 10);
+		const bBucket = Math.round(b.effectiveDistanceKm * 10);
+		if (aBucket !== bBucket) return aBucket - bBucket;
+		if (b.depth !== a.depth) return b.depth - a.depth;
+		if (a.rawDistanceKm !== b.rawDistanceKm) return a.rawDistanceKm - b.rawDistanceKm;
+		return a.path.localeCompare(b.path);
+	});
+
+	return matches.map((match) => ({
+		parentPath: match.path,
+		source: 'proximity',
+		label: match.label,
+		matchedKind: match.kind,
+		isNewFolder: false
+	}));
 }
 
 function buildKnownFolderLookup(knownFolders: Iterable<string>): Map<string, string> {
@@ -539,7 +884,7 @@ export function shouldAutoApplyHierarchySuggestion({
 	return Boolean(normalizedLastAuto) && normalizedCurrent === normalizedLastAuto;
 }
 
-/** Resolve location-based hierarchy suggestions using Tier 1 (manifest polygons) and Tier 3 (MapTiler reverse geocoding). */
+/** Resolve location-based hierarchy suggestions using Tier 1 (manifest polygons), Tier 2 (smaller local areas), and Tier 3 (MapTiler reverse geocoding). */
 export async function suggestHierarchyFromLocation({
 	coordinates,
 	entryKind = 'crag',
@@ -566,14 +911,29 @@ export async function suggestHierarchyFromLocation({
 		excludePath
 	});
 
+	const deepestPolygon = polygonMatches[0] ?? null;
+	const nearbyMatches =
+		deepestPolygon?.matchedKind === 'crag'
+			? []
+			: findNearbyAreaHierarchySuggestions({
+					coordinates,
+					entryKind,
+					manifestEntries,
+					excludePath,
+					requiredPrefix: deepestPolygon?.parentPath ?? null,
+					excludePaths: polygonMatches.map((match) => match.parentPath)
+				});
+
+	const localMatches = [...nearbyMatches, ...polygonMatches];
+
 	const sufficientKinds = SUFFICIENT_POLYGON_KINDS[entryKind || 'crag'] ?? ['area', 'region'];
-	const hasSpecificPolygon = polygonMatches.some(
+	const hasSpecificLocalMatch = localMatches.some(
 		(match) =>
 			pathDepth(match.parentPath) > 1 &&
 			match.matchedKind &&
 			sufficientKinds.includes(match.matchedKind)
 	);
-	if (hasSpecificPolygon) return polygonMatches.slice(0, 3);
+	if (hasSpecificLocalMatch) return localMatches.slice(0, MAX_SUGGESTIONS);
 
 	let geocoderMatches: HierarchySuggestion[] = [];
 	try {
@@ -593,22 +953,22 @@ export async function suggestHierarchyFromLocation({
 
 	const merged: HierarchySuggestion[] = [];
 	const seen = new Set<string>();
-	// If Tier 1 only matched a coarse country polygon and Tier 3 found a deeper existing region,
+	// If Tier 1/2 only matched a coarse country polygon and Tier 3 found a deeper existing region,
 	// put the deeper existing region first while keeping all unique matches.
 	const combined =
-		polygonMatches.length > 0 &&
+		localMatches.length > 0 &&
 		geocoderMatches.some(
 			(item) =>
-				!item.isNewFolder && pathDepth(item.parentPath) > pathDepth(polygonMatches[0].parentPath)
+				!item.isNewFolder && pathDepth(item.parentPath) > pathDepth(localMatches[0].parentPath)
 		)
-			? [...geocoderMatches, ...polygonMatches]
-			: [...polygonMatches, ...geocoderMatches];
+			? [...geocoderMatches, ...localMatches]
+			: [...localMatches, ...geocoderMatches];
 
 	for (const item of combined) {
 		if (seen.has(item.parentPath)) continue;
 		seen.add(item.parentPath);
 		merged.push(item);
-		if (merged.length >= 3) break;
+		if (merged.length >= MAX_SUGGESTIONS) break;
 	}
 	return merged;
 }

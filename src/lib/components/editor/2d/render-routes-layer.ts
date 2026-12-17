@@ -1,4 +1,4 @@
-import { getRouteLineStyle } from '@vorstieg/topo-renderer';
+import { getRouteLineStyle, ROUTE_HALO_STROKE } from '@vorstieg/topo-renderer';
 import { pointsToSmoothSvgPath } from '$lib/assets/js/outline-geometry.ts';
 import { getHitAreaSize, isTouchDevice } from '$lib/assets/js/mobile-utils.ts';
 import type { Topo2DRenderModel } from './topo-2d-render-model.ts';
@@ -16,6 +16,8 @@ type RouteLayerInput = Pick<
 	| 'hideControlPoints'
 	| 'onObjectMouseDown'
 	| 'onObjectClick'
+	| 'layerStates'
+	| 'previewMode'
 >;
 type RenderedRoute = Topo2DRenderModel['routes'][number];
 type RouteEditRenderModel = Parameters<
@@ -41,9 +43,15 @@ export function renderRoutesLayer({
 	editTools,
 	hideControlPoints,
 	onObjectMouseDown: handleObjectMouseDown,
-	onObjectClick: handleObjectClick
+	onObjectClick: handleObjectClick,
+	layerStates,
+	previewMode = false
 }: RouteLayerInput): void {
 	const routeEditTool = editTools?.route;
+	const routeLayerState = layerStates?.routes ?? { visible: true, locked: false };
+	const routesLayer = layers.routes;
+	routesLayer.style('display', routeLayerState.visible ? null : 'none');
+	if (!routeLayerState.visible) return;
 	const routePath = (route: RenderedRoute) => {
 		const curve = getCurve(route.curve);
 		return curve?.enabled
@@ -60,9 +68,10 @@ export function renderRoutesLayer({
 		const lineStyle = route.routeObj?.lineStyle ?? route.parentRoute?.lineStyle;
 		return getRouteLineStyle(typeof lineStyle === 'string' ? lineStyle : undefined);
 	};
-	const routesLayer = layers.routes;
 	const canInteract =
-		activeTool === 'select' || activeTool === 'eraser' || activeTool === routeEditTool?.id;
+		!previewMode &&
+		!routeLayerState.locked &&
+		(activeTool === 'select' || activeTool === 'eraser' || activeTool === routeEditTool?.id);
 	const handleRouteDown = (event: MouseEvent, route: RenderedRoute) => {
 		const target = { id: route.id, pitchId: route.pitchId, variantId: route.variantId };
 		if (['select', 'eraser', routeEditTool?.id].includes(activeTool)) {
@@ -120,6 +129,23 @@ export function renderRoutesLayer({
 		});
 
 	routeGroups
+		.selectAll<SVGPathElement, RenderedRoute>('path.route-halo')
+		.data((route) => [route])
+		.join('path')
+		.attr('class', 'route-halo')
+		.attr('fill', 'none')
+		.attr('stroke-linecap', 'round')
+		.attr('stroke-linejoin', 'round')
+		.attr('d', routePath)
+		.attr('stroke', ROUTE_HALO_STROKE)
+		.attr('stroke-width', (route) => {
+			const style = routeLineStyle(route);
+			return (route.lineSelected && !previewMode ? style.width + 2 : style.width) + 2.5;
+		})
+		.attr('stroke-dasharray', (route) => routeLineStyle(route).dash)
+		.style('pointer-events', 'none');
+
+	routeGroups
 		.selectAll<SVGPathElement, RenderedRoute>('path.main-path')
 		.data((route) => [route])
 		.join('path')
@@ -128,10 +154,12 @@ export function renderRoutesLayer({
 		.attr('stroke-linecap', 'round')
 		.attr('stroke-linejoin', 'round')
 		.attr('d', routePath)
-		.attr('stroke', (route) => (route.lineSelected ? '#3b82f6' : routeLineStyle(route).stroke))
+		.attr('stroke', (route) =>
+			route.lineSelected && !previewMode ? '#3b82f6' : routeLineStyle(route).stroke
+		)
 		.attr('stroke-width', (route) => {
 			const style = routeLineStyle(route);
-			return route.lineSelected ? style.width + 2 : style.width;
+			return route.lineSelected && !previewMode ? style.width + 2 : style.width;
 		})
 		.attr('stroke-dasharray', (route) => routeLineStyle(route).dash)
 		// The transparent hit area is intentionally wider than the visual path.
@@ -153,21 +181,21 @@ export function renderRoutesLayer({
 				variantId: route.variantId,
 				points: route.points,
 				routeObj: labelOffset2D ? { labelOffset2D } : undefined,
-				lineSelected: route.lineSelected,
+				lineSelected: route.lineSelected && !previewMode,
 				label: String(route.label ?? '')
 			};
 		}),
-		routePointHandles: renderModel.routePointHandles,
-		routeMidpoints: renderModel.routeMidpoints
+		routePointHandles: routeLayerState.locked ? [] : renderModel.routePointHandles,
+		routeMidpoints: routeLayerState.locked ? [] : renderModel.routeMidpoints
 	};
 	routeEditTool?.render({
 		layers,
 		renderModel: routeEditRenderModel,
-		activeTool,
+		activeTool: canInteract ? activeTool : '',
 		baseWidth,
 		baseHeight,
 		canvasInput,
-		hideControlPoints
+		hideControlPoints: hideControlPoints || previewMode || routeLayerState.locked
 	});
 }
 

@@ -193,6 +193,32 @@
 		/>
 	{/if}
 
+	{#if editorState.ui.editorMode === '2d'}
+		<div class="flex flex-wrap items-center gap-1.5 border-b border-black/10 pb-2">
+			<button
+				type="button"
+				data-testid="route-reverse-btn"
+				onclick={() => editorState.reverseRoute(route.id)}
+				class="flex items-center gap-1 rounded-sm border border-black/15 bg-warm-white px-2 py-1 text-[10px] font-semibold text-near-black hover:border-creator-blue/40 hover:text-creator-blue transition-none"
+				title={$_('ui.reverse_route_hint')}
+			>
+				<i class="fa-solid fa-arrows-up-down text-[9px] opacity-70"></i>
+				<span>{$_('ui.reverse_route')}</span>
+			</button>
+			<button
+				type="button"
+				data-testid="route-add-belay-btn"
+				onclick={() => editorState.addBelayAtRouteTop(route.id)}
+				class="flex items-center gap-1 rounded-sm border border-black/15 bg-warm-white px-2 py-1 text-[10px] font-semibold text-near-black hover:border-creator-blue/40 hover:text-creator-blue transition-none"
+				title={$_('ui.add_belay_top_hint')}
+			>
+				<i class="fa-solid fa-circle-dot text-[9px] opacity-70"></i>
+				<span>{$_('ui.add_belay_top')}</span>
+			</button>
+		</div>
+	{/if}
+
+	{#if editorState.ui.editorMode !== '2d' || pathRefs().length > 0}
 	<div class="space-y-1">
 		<div class="flex items-center justify-between gap-2">
 			<p class="text-ui-label block">{$_('editor.paths')}</p>
@@ -258,6 +284,7 @@
 			{/each}
 		</div>
 	</div>
+	{/if}
 
 	{#if hasRouteType(route, 'multi-pitch')}
 		<div class="rounded-sm border border-black/10 bg-warm-white p-2 space-y-2">

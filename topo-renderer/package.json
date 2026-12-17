@@ -1,6 +1,6 @@
 {
 	"name": "@vorstieg/topo-renderer",
-	"version": "0.1.3",
+	"version": "0.1.4",
 	"description": "Shared SVG renderer, topo geometry, symbols, and assets for Vorstieg climbing topos.",
 	"type": "module",
 	"main": "./dist/index.js",
@@ -30,7 +30,7 @@
 		"d3-selection": "^3.0.0"
 	},
 	"dependencies": {
-		"@vorstieg/fels-types": "0.1.3"
+		"@vorstieg/fels-types": "0.1.5"
 	},
 	"devDependencies": {
 		"@types/d3-selection": "^3.0.12",

@@ -13,6 +13,7 @@ import type { Topo2DInteraction } from './topo-2d-editor-interactions.ts';
 import {
 	generateId,
 	generateOutlineId,
+	generateRouteId,
 	generateSymbolId,
 	generateTextId
 } from '$lib/assets/js/id-utils.ts';
@@ -25,16 +26,20 @@ import {
 	createInitialTopo2DEditorUi
 } from './topo-2d-editor-initial-state.ts';
 import type {
+	CustomTopoIcon,
 	Topo2DEditorClustering,
 	Topo2DEditorDocument,
 	Topo2DEditorDrafts,
 	Topo2DEditorTransientState,
-	Topo2DEditorUi
+	Topo2DEditorUi,
+	Topo2DLayerKey,
+	TopoOverlayImage
 } from './topo-2d-editor-initial-state.ts';
 export { createInitialClustering, createInitialTopo };
 type Id = string | number;
 type Collection = 'routes' | 'outlines' | 'fixPoints' | 'textLabels';
-type SelectionType = 'route' | 'outline' | 'symbol' | 'text' | 'pitch' | 'variant' | 'path';
+type SelectionType =
+	'route' | 'outline' | 'symbol' | 'text' | 'image' | 'pitch' | 'variant' | 'path';
 type TopLevelSelectionType = 'route' | 'outline' | 'symbol' | 'text';
 type SelectionItem = { type: SelectionType; id: Id };
 type Point = { x: number; y: number };
@@ -47,9 +52,11 @@ type History = {
 	savedSnapshot: Topo2DEditorDocument | null;
 };
 type ClipboardItem =
+	| { type: 'route'; item: Route }
 	| { type: 'outline'; item: OutlineDraft }
 	| { type: 'symbol'; item: FixPoint }
-	| { type: 'text'; item: TextLabel };
+	| { type: 'text'; item: TextLabel }
+	| { type: 'image'; item: TopoOverlayImage };
 type HistoryOptions = { recordHistory?: boolean };
 type RouteTarget = { type: 'pitch'; pitchId: Id } | { type: 'variant'; variantId: Id } | null;
 export type TopoSessionInput = {
@@ -87,6 +94,7 @@ type EditorData = {
 	selectedRoutePoints: Set<string>;
 	selectedItems: Set<string>;
 	selectedSymbolInstance: FixPoint | null;
+	selectedImageInstance: TopoOverlayImage | null;
 	hasPendingChanges: boolean;
 	transient: Topo2DEditorTransientState;
 	clustering: Topo2DEditorClustering;
@@ -170,6 +178,7 @@ function itemsForType(topo: Topo2DEditorDocument, type: string): Array<{ id: Id 
 	if (type === 'outline') return topo.outlines;
 	if (type === 'symbol') return topo.fixPoints;
 	if (type === 'text') return topo.textLabels;
+	if (type === 'image') return topo.overlayImages || [];
 	if (type === 'pitch') return topo.routes.flatMap((route) => route.pitches || []);
 	if (type === 'variant') return topo.routes.flatMap((route) => route.variants || []);
 	if (type === 'path')
@@ -209,6 +218,7 @@ export function createTopo2DEditorState({
 		selectedRoutePoints: new Set(),
 		selectedItems: new Set(),
 		selectedSymbolInstance: null,
+		selectedImageInstance: null,
 		hasPendingChanges: false,
 		transient: createTransientState(),
 		clustering: createInitialClustering(),
@@ -277,8 +287,13 @@ export function createTopo2DEditorState({
 		state.selectedItems = new Set(state.selection || []);
 		const ui = state.ui;
 		ui.selectedRouteId = ui.selectedPathId = ui.selectedPitchId = ui.selectedVariantId = null;
-		ui.selectedOutlineId = ui.selectedFixpointId = ui.selectedTextLabelId = null;
+		ui.selectedOutlineId =
+			ui.selectedFixpointId =
+			ui.selectedTextLabelId =
+			ui.selectedImageId =
+				null;
 		state.selectedSymbolInstance = null;
+		state.selectedImageInstance = null;
 		for (const key of state.selection || []) {
 			const [type, id] = key.split(':');
 			if (type === 'route') ui.selectedRouteId = id;
@@ -291,6 +306,11 @@ export function createTopo2DEditorState({
 				ui.selectedFixpointId = id;
 				state.selectedSymbolInstance =
 					(readTopo().fixPoints || []).find((item) => sameId(item.id, id)) || null;
+			}
+			if (type === 'image') {
+				ui.selectedImageId = id;
+				state.selectedImageInstance =
+					(readTopo().overlayImages || []).find((item) => sameId(item.id, id)) || null;
 			}
 		}
 		if (!drawingTargetExists(readTopo(), ui.drawingTarget)) ui.drawingTarget = null;
@@ -508,6 +528,14 @@ export function createTopo2DEditorState({
 		const selected = [...(state.selection || [])];
 		return commit('Delete selection', () => {
 			for (const [type, id] of selected.map((key) => key.split(':'))) {
+				if (type === 'image') {
+					const topo = readTopo();
+					const before = topo.overlayImages || [];
+					if (before.some((item) => sameId(item.id, id))) {
+						topo.overlayImages = before.filter((item) => !sameId(item.id, id));
+					}
+					continue;
+				}
 				if (!isTopLevelSelectionType(type)) continue;
 				const collection = collectionForType(type);
 				const topo = readTopo();
@@ -547,7 +575,10 @@ export function createTopo2DEditorState({
 		const clipboard: ClipboardItem[] = [];
 		for (const key of state.selection) {
 			const [type, id] = key.split(':');
-			if (type === 'outline') {
+			if (type === 'route') {
+				const item = readTopo().routes.find((entry) => sameId(entry.id, id));
+				if (item) clipboard.push({ type, item: clone(item) });
+			} else if (type === 'outline') {
 				const item = readTopo().outlines.find((entry) => sameId(entry.id, id));
 				if (item) clipboard.push({ type, item: clone(item) });
 			} else if (type === 'symbol') {
@@ -556,10 +587,19 @@ export function createTopo2DEditorState({
 			} else if (type === 'text') {
 				const item = readTopo().textLabels.find((entry) => sameId(entry.id, id));
 				if (item) clipboard.push({ type, item: clone(item) });
+			} else if (type === 'image') {
+				const item = (readTopo().overlayImages || []).find((entry) => sameId(entry.id, id));
+				if (item) clipboard.push({ type, item: clone(item) });
 			}
 		}
 		state.clipboard = clipboard;
 		return state.clipboard.length;
+	}
+	function translatePoints2D(points: Route['points2D'] | undefined, dx: number, dy: number) {
+		if (!Array.isArray(points)) return;
+		for (let i = 0; i < points.length; i++) {
+			points[i] = [points[i][0] + dx, points[i][1] + dy];
+		}
 	}
 	function pasteSelection(canvasSize: CanvasSize = state.viewport) {
 		return commit('Paste selection', () => {
@@ -568,7 +608,21 @@ export function createTopo2DEditorState({
 			const dy = PASTE_OFFSET_PX / (canvasSize.baseHeight || 1);
 			const pasted: SelectionItem[] = [];
 			for (const entry of state.clipboard) {
-				if (entry.type === 'outline') {
+				if (entry.type === 'route') {
+					const copy = clone(entry.item);
+					copy.id = generateRouteId();
+					translatePoints2D(copy.points2D, dx, dy);
+					for (const pitch of copy.pitches || []) {
+						pitch.id = nextPitchId(topo);
+						translatePoints2D(pitch.points2D, dx, dy);
+					}
+					for (const variant of copy.variants || []) {
+						variant.id = generateId('variant');
+						translatePoints2D(variant.points2D, dx, dy);
+					}
+					topo.routes.push(copy);
+					pasted.push({ type: entry.type, id: copy.id });
+				} else if (entry.type === 'outline') {
 					const copy = clone(entry.item);
 					copy.id = generateOutlineId();
 					translateOutline(copy, dx, dy, canvasSize);
@@ -580,11 +634,17 @@ export function createTopo2DEditorState({
 					if (copy.position2D) copy.position2D = [copy.position2D[0] + dx, copy.position2D[1] + dy];
 					topo.fixPoints.push(copy);
 					pasted.push({ type: entry.type, id: copy.id });
-				} else {
+				} else if (entry.type === 'text') {
 					const copy = clone(entry.item);
 					copy.id = nextTextId(topo);
 					if (copy.position2D) copy.position2D = [copy.position2D[0] + dx, copy.position2D[1] + dy];
 					topo.textLabels.push(copy);
+					pasted.push({ type: entry.type, id: copy.id });
+				} else if (entry.type === 'image') {
+					const copy = clone(entry.item);
+					copy.id = generateId('img');
+					if (copy.position2D) copy.position2D = [copy.position2D[0] + dx, copy.position2D[1] + dy];
+					topo.overlayImages = [...(topo.overlayImages || []), copy];
 					pasted.push({ type: entry.type, id: copy.id });
 				}
 			}
@@ -601,6 +661,7 @@ export function createTopo2DEditorState({
 		state.selection = new Set();
 		state.selectedItems = new Set();
 		state.selectedSymbolInstance = null;
+		state.selectedImageInstance = null;
 		state.interaction = null;
 		state.drafts = createDrafts();
 		state.history = { entries: [], index: -1, savedSnapshot: null };
@@ -747,6 +808,32 @@ export function createTopo2DEditorState({
 			setSelectedOutlineStyle: (style: string) => (state.ui.selectedOutlineStyle = style),
 			setSnapRoutesToAnchors: (enabled: boolean) =>
 				(state.ui.snapRoutesToAnchors = Boolean(enabled)),
+			setSnapRoutesToVertices: (enabled: boolean) =>
+				(state.ui.snapRoutesToVertices = Boolean(enabled)),
+			setBackgroundOpacity: (opacity: number) => {
+				const clamped = Math.max(0, Math.min(1, Number(opacity)));
+				if (Number.isFinite(clamped)) state.ui.backgroundOpacity = clamped;
+			},
+			setPreviewMode: (enabled: boolean) => {
+				state.ui.previewMode = Boolean(enabled);
+				if (state.ui.previewMode) clearSelection();
+			},
+			toggleLayerVisible: (layer: Topo2DLayerKey) => {
+				state.ui.layers[layer].visible = !state.ui.layers[layer].visible;
+				if (!state.ui.layers[layer].visible) clearSelection();
+			},
+			toggleLayerLocked: (layer: Topo2DLayerKey) => {
+				state.ui.layers[layer].locked = !state.ui.layers[layer].locked;
+				if (state.ui.layers[layer].locked) clearSelection();
+			},
+			setLayerVisible: (layer: Topo2DLayerKey, visible: boolean) => {
+				state.ui.layers[layer].visible = Boolean(visible);
+				if (!visible) clearSelection();
+			},
+			setLayerLocked: (layer: Topo2DLayerKey, locked: boolean) => {
+				state.ui.layers[layer].locked = Boolean(locked);
+				if (locked) clearSelection();
+			},
 			setDrawingTarget: (target: TopoDrawingTarget | null) => {
 				state.ui.drawingTarget = target;
 				updatePendingChanges();
@@ -769,6 +856,420 @@ export function createTopo2DEditorState({
 			updateRoute: (id: Id, changes: Partial<Route>, options?: HistoryOptions) =>
 				updateItem('routes', id, changes, 'Update route', options),
 			removeRoute: (id: Id) => removeItem('routes', id, 'Remove route'),
+			moveRoute: (routeId: Id, direction: number) =>
+				commit('Move route', () => {
+					const routes = readTopo().routes;
+					const from = routes.findIndex((route) => sameId(route.id, routeId));
+					const to = from + Number(direction);
+					if (from < 0 || to < 0 || to >= routes.length) return false;
+					const [route] = routes.splice(from, 1);
+					routes.splice(to, 0, route);
+					return true;
+				}),
+			sortRoutesLeftToRight: () =>
+				commit('Sort routes left to right', () => {
+					const routes = readTopo().routes;
+					if (routes.length < 2) return false;
+					const startX = (route: Route): number => {
+						const firstPoint = route.points2D?.[0] ?? route.pitches?.[0]?.points2D?.[0];
+						return Array.isArray(firstPoint) && Number.isFinite(firstPoint[0])
+							? firstPoint[0]
+							: Infinity;
+					};
+					const indexed = routes.map((route, idx) => ({ route, x: startX(route), idx }));
+					const sorted = [...indexed].sort((a, b) => a.x - b.x || a.idx - b.idx);
+					const changed = sorted.some((entry, idx) => entry.idx !== idx);
+					if (!changed) return false;
+					readTopo().routes = sorted.map((entry) => entry.route);
+					return true;
+				}),
+			reverseRoute: (routeId: Id) =>
+				commit('Reverse route', () => {
+					const route = readTopo().routes.find((entry) => sameId(entry.id, routeId));
+					if (!route) return false;
+					let changed = false;
+					if (Array.isArray(route.points2D) && route.points2D.length >= 2) {
+						route.points2D = [...route.points2D].reverse() as NonNullable<Route['points2D']>;
+						changed = true;
+					}
+					if (Array.isArray(route.pitches) && route.pitches.length > 0) {
+						route.pitches = [...route.pitches].reverse().map((pitch) => ({
+							...pitch,
+							points2D: Array.isArray(pitch.points2D)
+								? ([...pitch.points2D].reverse() as NonNullable<Pitch['points2D']>)
+								: pitch.points2D
+						}));
+						renumberPitches(route);
+						changed = true;
+					}
+					return changed;
+				}),
+			addBelayAtRouteTop: (routeId: Id) =>
+				commit('Add belay at route top', () => {
+					const topo = readTopo();
+					const route = topo.routes.find((entry) => sameId(entry.id, routeId));
+					if (!route) return false;
+					const candidatePoints = route.points2D?.length
+						? route.points2D
+						: route.pitches?.length
+							? route.pitches[route.pitches.length - 1]?.points2D
+							: null;
+					if (!candidatePoints?.length) return false;
+					const endPoint = candidatePoints[candidatePoints.length - 1];
+					const startPoint = candidatePoints[0];
+					const topPoint = endPoint[1] <= startPoint[1] ? endPoint : startPoint;
+					const existing = topo.fixPoints.find(
+						(fp) =>
+							['belay', 'abseil', 'abseil-left', 'abseil-right'].includes(fp.type) &&
+							Array.isArray(fp.position2D) &&
+							Math.hypot(fp.position2D[0] - topPoint[0], fp.position2D[1] - topPoint[1]) < 0.025
+					);
+					let belayId: Id;
+					if (existing) {
+						belayId = existing.id;
+					} else {
+						belayId = generateSymbolId();
+						topo.fixPoints.push({
+							id: belayId,
+							type: 'belay',
+							position2D: [topPoint[0], topPoint[1]],
+							rotation2D: 0,
+							scale2D: 1,
+							scaleX2D: 1,
+							scaleY2D: 1
+						});
+					}
+					const refs = route.fixPoints || [];
+					if (!refs.some((id) => sameId(id, belayId))) {
+						route.fixPoints = [...refs, belayId];
+					}
+					return belayId;
+				}),
+			autoSpaceRouteLabels: (canvasSize: CanvasSize = state.viewport) =>
+				commit('Auto-space route labels', () => {
+					const topo = readTopo();
+					const baseW = canvasSize.baseWidth || 1000;
+					const baseH = canvasSize.baseHeight || 667;
+					const minDistX = 28 / baseW;
+					const yBand = 32 / baseH;
+					const defaultYOffset = 10 / baseH;
+					type LabelTarget = {
+						obj: Route | Pitch;
+						anchorX: number;
+						anchorY: number;
+						x: number;
+						y: number;
+					};
+					const items: LabelTarget[] = [];
+					for (const route of topo.routes) {
+						const target = route.points2D?.length
+							? route
+							: route.pitches?.[0]?.points2D?.length
+								? route.pitches[0]
+								: null;
+						if (!target?.points2D?.length) continue;
+						const [ax, ay] = target.points2D[0];
+						items.push({ obj: target, anchorX: ax, anchorY: ay, x: ax, y: ay + defaultYOffset });
+					}
+					if (items.length < 2) return false;
+					items.sort((a, b) => a.x - b.x || a.y - b.y);
+					for (let pass = 0; pass < 4; pass++) {
+						for (let i = 1; i < items.length; i++) {
+							const prev = items[i - 1];
+							const curr = items[i];
+							if (Math.abs(curr.y - prev.y) < yBand && curr.x - prev.x < minDistX) {
+								const shift = (minDistX - (curr.x - prev.x)) / 2;
+								prev.x = Math.max(0.02, prev.x - shift);
+								curr.x = Math.min(0.98, curr.x + shift);
+							}
+						}
+					}
+					for (const item of items) {
+						item.obj.labelOffset2D = [item.x - item.anchorX, item.y - item.anchorY];
+					}
+					return true;
+				}),
+			resetRouteLabels: () =>
+				commit('Reset route labels', () => {
+					let changed = false;
+					for (const route of readTopo().routes) {
+						if (route.labelOffset2D) {
+							delete route.labelOffset2D;
+							changed = true;
+						}
+						for (const pitch of route.pitches || []) {
+							if (pitch.labelOffset2D) {
+								delete pitch.labelOffset2D;
+								changed = true;
+							}
+						}
+						for (const variant of route.variants || []) {
+							if (variant.labelOffset2D) {
+								delete variant.labelOffset2D;
+								changed = true;
+							}
+						}
+					}
+					return changed;
+				}),
+			reorderOutline: (outlineId: Id, direction: 'forward' | 'backward' | 'front' | 'back') =>
+				commit('Reorder outline', () => {
+					const outlines = readTopo().outlines;
+					const from = outlines.findIndex((entry) => sameId(entry.id, outlineId));
+					if (from < 0 || outlines.length < 2) return false;
+					let to = from;
+					if (direction === 'forward') to = Math.min(outlines.length - 1, from + 1);
+					else if (direction === 'backward') to = Math.max(0, from - 1);
+					else if (direction === 'front') to = outlines.length - 1;
+					else if (direction === 'back') to = 0;
+					if (to === from) return false;
+					const [outline] = outlines.splice(from, 1);
+					outlines.splice(to, 0, outline);
+					return true;
+				}),
+			flipSymbol: (id: Id, axis: 'x' | 'y') =>
+				commit('Flip symbol', () => {
+					const item = readTopo().fixPoints.find((entry) => sameId(entry.id, id));
+					if (!item) return false;
+					if (axis === 'x')
+						item.scaleX2D = -(typeof item.scaleX2D === 'number' ? item.scaleX2D : 1);
+					else item.scaleY2D = -(typeof item.scaleY2D === 'number' ? item.scaleY2D : 1);
+					return true;
+				}),
+			resetSymbolTransform: (id: Id) =>
+				commit('Reset symbol transform', () => {
+					const item = readTopo().fixPoints.find((entry) => sameId(entry.id, id));
+					if (!item) return false;
+					item.rotation2D = 0;
+					item.scale2D = ['bolt', 'piton'].includes(item.type) ? 0.5 : 1;
+					item.scaleX2D = 1;
+					item.scaleY2D = 1;
+					return true;
+				}),
+			addCustomIcon: (input: Omit<CustomTopoIcon, 'id'> & { id?: string }) => {
+				const id = input.id || generateId('custom-icon');
+				const icon: CustomTopoIcon = {
+					id,
+					name: input.name || 'Custom icon',
+					icon: input.icon,
+					width: input.width || 32,
+					height: input.height || 32
+				};
+				const ok = commit('Add custom icon', () => {
+					const topo = readTopo();
+					topo.customIcons = [...(topo.customIcons || []), clone(icon)];
+					return true;
+				});
+				return ok ? id : null;
+			},
+			renameCustomIcon: (id: string, name: string) =>
+				commit('Rename custom icon', () => {
+					const item = (readTopo().customIcons || []).find((entry) => sameId(entry.id, id));
+					if (!item) return false;
+					item.name = name;
+					return true;
+				}),
+			removeCustomIcon: (id: string) =>
+				commit('Remove custom icon', () => {
+					const topo = readTopo();
+					const before = topo.customIcons || [];
+					if (!before.some((entry) => sameId(entry.id, id))) return false;
+					topo.customIcons = before.filter((entry) => !sameId(entry.id, id));
+					if (sameId(state.ui.selectedSymbol, id)) state.ui.selectedSymbol = 'bolt';
+					return true;
+				}),
+			addOverlayImage: (
+				input: Omit<TopoOverlayImage, 'id' | 'position2D'> & {
+					id?: string;
+					position2D?: [number, number];
+				}
+			) => {
+				const id = input.id || generateId('img');
+				const image: TopoOverlayImage = {
+					id,
+					name: input.name || 'Image',
+					src: input.src,
+					position2D: input.position2D || [0.5, 0.5],
+					width: input.width || 240,
+					height: input.height || 180,
+					rotation2D: input.rotation2D ?? 0,
+					scale2D: input.scale2D ?? 1,
+					scaleX2D: input.scaleX2D ?? 1,
+					scaleY2D: input.scaleY2D ?? 1,
+					opacity: input.opacity ?? 1,
+					placement: input.placement ?? 'above',
+					visible: input.visible ?? true,
+					locked: input.locked ?? false
+				};
+				const ok = commit('Add image layer', () => {
+					const topo = readTopo();
+					topo.overlayImages = [...(topo.overlayImages || []), clone(image)];
+					return true;
+				});
+				if (ok) {
+					state.ui.layers.images.visible = true;
+					state.ui.activeTool = 'select';
+					selectObject('image', id);
+				}
+				return ok ? id : null;
+			},
+			updateOverlayImage: (
+				id: Id,
+				changes: Partial<TopoOverlayImage>,
+				{ recordHistory = true }: HistoryOptions = {}
+			) => {
+				const mutate = () => {
+					const item = (readTopo().overlayImages || []).find((entry) => sameId(entry.id, id));
+					if (!item) return false;
+					Object.assign(item, clone(changes));
+					return true;
+				};
+				const res = recordHistory ? commit('Update image layer', mutate) : mutate();
+				projectSelection();
+				return res;
+			},
+			removeOverlayImage: (id: Id) =>
+				commit('Remove image layer', () => {
+					const topo = readTopo();
+					const before = topo.overlayImages || [];
+					if (!before.some((entry) => sameId(entry.id, id))) return false;
+					topo.overlayImages = before.filter((entry) => !sameId(entry.id, id));
+					reconcileSelection();
+					return true;
+				}),
+			reorderOverlayImage: (id: Id, direction: 'forward' | 'backward' | 'front' | 'back') =>
+				commit('Reorder image layer', () => {
+					const images = readTopo().overlayImages;
+					if (!images || images.length < 2) return false;
+					const from = images.findIndex((entry) => sameId(entry.id, id));
+					if (from < 0) return false;
+					let to = from;
+					if (direction === 'forward') to = Math.min(images.length - 1, from + 1);
+					else if (direction === 'backward') to = Math.max(0, from - 1);
+					else if (direction === 'front') to = images.length - 1;
+					else if (direction === 'back') to = 0;
+					if (to === from) return false;
+					const [img] = images.splice(from, 1);
+					images.splice(to, 0, img);
+					return true;
+				}),
+			flipOverlayImage: (id: Id, axis: 'x' | 'y') =>
+				commit('Flip image layer', () => {
+					const item = (readTopo().overlayImages || []).find((entry) => sameId(entry.id, id));
+					if (!item) return false;
+					if (axis === 'x')
+						item.scaleX2D = -(typeof item.scaleX2D === 'number' ? item.scaleX2D : 1);
+					else item.scaleY2D = -(typeof item.scaleY2D === 'number' ? item.scaleY2D : 1);
+					return true;
+				}),
+			resetOverlayImageTransform: (id: Id) =>
+				commit('Reset image transform', () => {
+					const item = (readTopo().overlayImages || []).find((entry) => sameId(entry.id, id));
+					if (!item) return false;
+					item.rotation2D = 0;
+					item.scale2D = 1;
+					item.scaleX2D = 1;
+					item.scaleY2D = 1;
+					return true;
+				}),
+			selectAll: () => {
+				const topo = readTopo();
+				const items: SelectionItem[] = [];
+				if (state.ui.layers.routes.visible && !state.ui.layers.routes.locked) {
+					for (const route of topo.routes) items.push({ type: 'route', id: route.id });
+				}
+				if (state.ui.layers.outlines.visible && !state.ui.layers.outlines.locked) {
+					for (const outline of topo.outlines) items.push({ type: 'outline', id: outline.id });
+				}
+				if (state.ui.layers.symbols.visible && !state.ui.layers.symbols.locked) {
+					for (const fp of topo.fixPoints) items.push({ type: 'symbol', id: fp.id });
+				}
+				if (state.ui.layers.text.visible && !state.ui.layers.text.locked) {
+					for (const label of topo.textLabels) items.push({ type: 'text', id: label.id });
+				}
+				if (state.ui.layers.images.visible && !state.ui.layers.images.locked) {
+					for (const img of topo.overlayImages || []) {
+						if (img.visible !== false && !img.locked) items.push({ type: 'image', id: img.id });
+					}
+				}
+				selectItems(items, 'replace');
+				return items.length;
+			},
+			duplicateSelection: (canvasSize: CanvasSize = state.viewport) => {
+				if (!copySelection()) return false;
+				return pasteSelection(canvasSize);
+			},
+			nudgeSelection: (dx: number, dy: number, canvasSize: CanvasSize = state.viewport) => {
+				if (state.selectedRoutePoints.size > 0) {
+					return commit('Nudge route vertices', () => {
+						const topo = readTopo();
+						let changed = false;
+						for (const key of state.selectedRoutePoints) {
+							const [routeId, pitchId, variantId, index] = JSON.parse(key) as [
+								string,
+								string | null,
+								string | null,
+								number
+							];
+							const route = topo.routes.find((entry) => sameId(entry.id, routeId));
+							const target = pitchId
+								? route?.pitches?.find((entry) => sameId(entry.id, pitchId))
+								: variantId
+									? route?.variants?.find((entry) => sameId(entry.id, variantId))
+									: route;
+							const pt = target?.points2D?.[index];
+							if (pt) {
+								target.points2D![index] = [pt[0] + dx, pt[1] + dy];
+								changed = true;
+							}
+						}
+						return changed;
+					});
+				}
+				if (state.selection.size === 0) return false;
+				return commit('Nudge selection', () => {
+					const topo = readTopo();
+					let changed = false;
+					for (const key of state.selection) {
+						const [type, id] = key.split(':');
+						if (type === 'symbol') {
+							const item = topo.fixPoints.find((entry) => sameId(entry.id, id));
+							if (item?.position2D) {
+								item.position2D = [item.position2D[0] + dx, item.position2D[1] + dy];
+								changed = true;
+							}
+						} else if (type === 'text') {
+							const item = topo.textLabels.find((entry) => sameId(entry.id, id));
+							if (item?.position2D) {
+								item.position2D = [item.position2D[0] + dx, item.position2D[1] + dy];
+								changed = true;
+							}
+						} else if (type === 'image') {
+							const item = (topo.overlayImages || []).find((entry) => sameId(entry.id, id));
+							if (item?.position2D) {
+								item.position2D = [item.position2D[0] + dx, item.position2D[1] + dy];
+								changed = true;
+							}
+						} else if (type === 'outline') {
+							const item = topo.outlines.find((entry) => sameId(entry.id, id));
+							if (item) {
+								translateOutline(item, dx, dy, canvasSize);
+								changed = true;
+							}
+						} else if (type === 'route') {
+							const item = topo.routes.find((entry) => sameId(entry.id, id));
+							if (item) {
+								translatePoints2D(item.points2D, dx, dy);
+								for (const pitch of item.pitches || []) translatePoints2D(pitch.points2D, dx, dy);
+								for (const variant of item.variants || [])
+									translatePoints2D(variant.points2D, dx, dy);
+								changed = true;
+							}
+						}
+					}
+					return changed;
+				});
+			},
 			addPitch: (routeId: Id, item: Pitch, { recordHistory = true }: HistoryOptions = {}) => {
 				const mutate = () => {
 					const route = readTopo().routes.find((entry) => entry.id === routeId);

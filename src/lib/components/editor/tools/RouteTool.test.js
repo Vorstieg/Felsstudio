@@ -167,4 +167,38 @@ describe('RouteTool', () => {
 		});
 		expect(target()).toEqual({ type: 'newPitch', routeId: 'crag-route-1' });
 	});
+
+	it('de-conflicts labelOffset2D on route drawing without moving existing route labels', () => {
+		const { state, tool } = createTool();
+
+		// Draw first route starting at (0.5, 0.8) — no collision, labelOffset2D stays unset.
+		tool.appendPoint('route', { x: 0.5, y: 0.8 });
+		tool.appendPoint('route', { x: 0.45, y: 0.2 });
+		tool.finish('route');
+		expect(state.topo.routes[0].labelOffset2D).toBeUndefined();
+
+		// Draw second route sharing the exact same start point — receives a non-colliding labelOffset2D.
+		tool.appendPoint('route', { x: 0.5, y: 0.8 });
+		tool.appendPoint('route', { x: 0.55, y: 0.2 });
+		tool.finish('route');
+		expect(state.topo.routes[0].labelOffset2D).toBeUndefined();
+		const offset2 = state.topo.routes[1].labelOffset2D;
+		expect(offset2).toBeDefined();
+		const dx2 = Math.abs(offset2[0] * 1000);
+		expect(dx2).toBeGreaterThanOrEqual(28);
+
+		// Draw third route also at (0.5, 0.8) — avoids both route 1 and route 2 labels.
+		tool.appendPoint('route', { x: 0.5, y: 0.8 });
+		tool.appendPoint('route', { x: 0.6, y: 0.2 });
+		tool.finish('route');
+		const offset3 = state.topo.routes[2].labelOffset2D;
+		expect(offset3).toBeDefined();
+		expect(Math.abs((offset3[0] - offset2[0]) * 1000)).toBeGreaterThanOrEqual(28);
+
+		// Draw fourth route far away — no collision, labelOffset2D stays unset.
+		tool.appendPoint('route', { x: 0.1, y: 0.8 });
+		tool.appendPoint('route', { x: 0.1, y: 0.2 });
+		tool.finish('route');
+		expect(state.topo.routes[3].labelOffset2D).toBeUndefined();
+	});
 });

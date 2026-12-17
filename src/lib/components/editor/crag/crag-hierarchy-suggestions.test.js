@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
 	continentSlugForCountryCode,
+	findNearbyAreaHierarchySuggestions,
 	findPolygonHierarchySuggestions,
 	shouldAutoApplyHierarchySuggestion,
 	suggestHierarchyFromLocation
@@ -311,5 +312,218 @@ describe('crag-hierarchy-suggestions', () => {
 			manifestEntries: europeAndFrance
 		});
 		expect(countrySuggestions.map((s) => s.parentPath)).toEqual(['europe']);
+	});
+
+	it('allows nested sub-areas when editing an area entry and supports untyped areas deeper than depth 5', () => {
+		const nestedManifest = [
+			{
+				entryPath: 'europe/austria/lower-austria',
+				properties: { id: 'lower-austria', name: 'Niederösterreich', kind: 'region' },
+				geometry: boxPolygon(14.5, 47.4, 17.0, 49.0)
+			},
+			{
+				entryPath: 'europe/austria/lower-austria/gutensteiner-alpen',
+				properties: { id: 'gutensteiner-alpen', name: 'Gutensteiner Alpen', kind: 'area' },
+				geometry: boxPolygon(15.6, 47.7, 16.2, 48.05)
+			},
+			{
+				entryPath: 'europe/austria/lower-austria/gutensteiner-alpen/hohe-wand',
+				properties: { id: 'hohe-wand', name: 'Hohe Wand', type: ['sport', 'multipitch'] },
+				geometry: boxPolygon(16.01, 47.8, 16.09, 47.86)
+			},
+			{
+				entryPath: 'europe/austria/lower-austria/gutensteiner-alpen/hohe-wand/bereich-postl-oetk',
+				properties: { id: 'bereich-postl-oetk', name: 'Bereich Postl/ÖTK', type: [] },
+				geometry: boxPolygon(16.04, 47.825, 16.055, 47.835)
+			},
+			{
+				entryPath:
+					'europe/austria/lower-austria/gutensteiner-alpen/hohe-wand/bereich-postl-oetk/oetk-klettergarten',
+				properties: { id: 'oetk-klettergarten', name: 'ÖTK-Klettergarten', kind: 'crag' },
+				geometry: boxPolygon(16.047, 47.829, 16.049, 47.831)
+			}
+		];
+
+		// Editing an area inside Hohe Wand should suggest Hohe Wand and Gutensteiner Alpen.
+		const areaSuggestions = findPolygonHierarchySuggestions({
+			coordinates: [16.048, 47.83],
+			entryKind: 'area',
+			manifestEntries: nestedManifest,
+			excludePath: 'europe/austria/lower-austria/gutensteiner-alpen/hohe-wand/bereich-postl-oetk'
+		});
+		expect(areaSuggestions.map((s) => s.parentPath)).toEqual([
+			'europe/austria/lower-austria/gutensteiner-alpen/hohe-wand',
+			'europe/austria/lower-austria/gutensteiner-alpen',
+			'europe/austria/lower-austria'
+		]);
+
+		// Editing a crag inside depth-6 untyped sub-area should detect Bereich Postl/ÖTK first.
+		const cragSuggestions = findPolygonHierarchySuggestions({
+			coordinates: [16.048, 47.83],
+			entryKind: 'crag',
+			manifestEntries: nestedManifest
+		});
+		expect(cragSuggestions.map((s) => s.parentPath)).toEqual([
+			'europe/austria/lower-austria/gutensteiner-alpen/hohe-wand/bereich-postl-oetk',
+			'europe/austria/lower-austria/gutensteiner-alpen/hohe-wand',
+			'europe/austria/lower-austria/gutensteiner-alpen',
+			'europe/austria/lower-austria'
+		]);
+	});
+
+	it('detects smaller point-geometry and descendant-cluster areas inside a broader AVE polygon', async () => {
+		const lowerAustriaManifest = [
+			{
+				entryPath: 'europe/austria/lower-austria',
+				properties: { id: 'lower-austria', name: 'Niederösterreich', kind: 'region' },
+				geometry: boxPolygon(14.5, 47.4, 17.0, 49.0)
+			},
+			{
+				entryPath: 'europe/austria/lower-austria/gutensteiner-alpen',
+				properties: { id: 'gutensteiner-alpen', name: 'Gutensteiner Alpen', kind: 'area' },
+				geometry: boxPolygon(15.6, 47.7, 16.2, 48.05)
+			},
+			{
+				entryPath: 'europe/austria/lower-austria/gutensteiner-alpen/hohe-wand',
+				properties: { id: 'hohe-wand', name: 'Hohe Wand', kind: 'area' },
+				geometry: { type: 'Point', coordinates: [16.055, 47.833] }
+			},
+			{
+				entryPath: 'europe/austria/lower-austria/gutensteiner-alpen/hohe-wand/bereich-postl-oetk',
+				properties: { id: 'bereich-postl-oetk', name: 'Bereich Postl/ÖTK', kind: 'area' },
+				geometry: { type: 'Point', coordinates: [16.0477, 47.83] }
+			},
+			{
+				entryPath:
+					'europe/austria/lower-austria/gutensteiner-alpen/hohe-wand/bereich-postl-oetk/oetk-klettergarten',
+				properties: { id: 'oetk-klettergarten', name: 'ÖTK-Klettergarten', kind: 'crag' },
+				geometry: boxPolygon(16.0472, 47.8298, 16.0481, 47.8302)
+			},
+			{
+				entryPath: 'europe/austria/lower-austria/gutensteiner-alpen/hohe-wand/wildenauersteig',
+				properties: { id: 'wildenauersteig', name: 'Wildenauersteig', kind: 'crag' },
+				geometry: { type: 'Point', coordinates: [16.0208, 47.8104] }
+			},
+			{
+				entryPath: 'europe/austria/lower-austria/gutensteiner-alpen/hohe-wand/waehringersteig',
+				properties: { id: 'waehringersteig', name: 'Währingersteig', kind: 'crag' },
+				geometry: { type: 'Point', coordinates: [16.0897, 47.8576] }
+			}
+		];
+
+		// Right next to ÖTK-Klettergarten (120m): suggests Bereich Postl/ÖTK -> Hohe Wand -> Gutensteiner Alpen.
+		const postlSuggestions = await suggestHierarchyFromLocation({
+			coordinates: [16.0483, 47.829],
+			entryKind: 'crag',
+			manifestEntries: lowerAustriaManifest,
+			apiKey: 'test-key',
+			fetchFn: vi.fn()
+		});
+		expect(postlSuggestions.slice(0, 3).map((s) => s.parentPath)).toEqual([
+			'europe/austria/lower-austria/gutensteiner-alpen/hohe-wand/bereich-postl-oetk',
+			'europe/austria/lower-austria/gutensteiner-alpen/hohe-wand',
+			'europe/austria/lower-austria/gutensteiner-alpen'
+		]);
+		expect(postlSuggestions[0]).toMatchObject({
+			source: 'proximity',
+			label: 'Bereich Postl/ÖTK',
+			matchedKind: 'area',
+			isNewFolder: false
+		});
+
+		// On the SW end of Hohe Wand (Gebirgsvereinssteig, 135m from Wildenauersteig, 3.1km from Postl/ÖTK):
+		// suggests Hohe Wand (not Bereich Postl/ÖTK) ahead of Gutensteiner Alpen.
+		const swSuggestions = await suggestHierarchyFromLocation({
+			coordinates: [16.0198, 47.8094],
+			entryKind: 'crag',
+			manifestEntries: lowerAustriaManifest,
+			apiKey: 'test-key',
+			fetchFn: vi.fn()
+		});
+		expect(swSuggestions.slice(0, 2).map((s) => s.parentPath)).toEqual([
+			'europe/austria/lower-austria/gutensteiner-alpen/hohe-wand',
+			'europe/austria/lower-austria/gutensteiner-alpen'
+		]);
+
+		// Flatzer Wand is 7km south in Gutensteiner Alpen: stays in Gutensteiner Alpen, not Hohe Wand.
+		const flatzerSuggestions = await suggestHierarchyFromLocation({
+			coordinates: [16.0034, 47.7472],
+			entryKind: 'crag',
+			manifestEntries: lowerAustriaManifest,
+			apiKey: 'test-key',
+			fetchFn: vi.fn()
+		});
+		expect(flatzerSuggestions[0].parentPath).toBe(
+			'europe/austria/lower-austria/gutensteiner-alpen'
+		);
+	});
+
+	it('respects exact parent polygon boundaries and never crosses into a neighboring polygon branch', async () => {
+		const neighboringManifest = [
+			{
+				entryPath: 'europe/austria/lower-austria/wienerwald',
+				properties: { id: 'wienerwald', name: 'Wienerwald', kind: 'area' },
+				geometry: boxPolygon(15.8, 48.0, 16.3, 48.3)
+			},
+			{
+				entryPath: 'europe/austria/lower-austria/gutensteiner-alpen',
+				properties: { id: 'gutensteiner-alpen', name: 'Gutensteiner Alpen', kind: 'area' },
+				geometry: boxPolygon(15.8, 47.7, 16.3, 47.999)
+			},
+			{
+				entryPath: 'europe/austria/lower-austria/gutensteiner-alpen/border-area',
+				properties: { id: 'border-area', name: 'Border Area', kind: 'area' },
+				geometry: { type: 'Point', coordinates: [16.05, 47.998] }
+			}
+		];
+
+		// Point is inside Wienerwald (only ~330m north of Border Area in Gutensteiner Alpen).
+		const suggestions = await suggestHierarchyFromLocation({
+			coordinates: [16.05, 48.001],
+			entryKind: 'crag',
+			manifestEntries: neighboringManifest
+		});
+		expect(suggestions.map((s) => s.parentPath)).toEqual([
+			'europe/austria/lower-austria/wienerwald'
+		]);
+	});
+
+	it('detects a nearby smaller area polygon boundary and nearby crags for sectors', () => {
+		const localManifest = [
+			{
+				entryPath: 'europe/austria/lower-austria/gutensteiner-alpen/hohe-wand',
+				properties: { id: 'hohe-wand', name: 'Hohe Wand', kind: 'area' },
+				geometry: boxPolygon(16.02, 47.81, 16.08, 47.85)
+			},
+			{
+				entryPath: 'europe/austria/lower-austria/gutensteiner-alpen/hohe-wand/skywalk',
+				properties: { id: 'skywalk', name: 'Skywalk', kind: 'crag' },
+				geometry: { type: 'Point', coordinates: [16.048, 47.83] }
+			}
+		];
+
+		// Pin ~300m outside the Hohe Wand cliff polygon still matches Hohe Wand via Tier 2 boundary proximity.
+		const nearArea = findNearbyAreaHierarchySuggestions({
+			coordinates: [16.05, 47.8075],
+			entryKind: 'crag',
+			manifestEntries: localManifest
+		});
+		expect(nearArea[0]).toMatchObject({
+			parentPath: 'europe/austria/lower-austria/gutensteiner-alpen/hohe-wand',
+			source: 'proximity',
+			label: 'Hohe Wand'
+		});
+
+		// Sector ~100m from a Point crag matches that crag first.
+		const nearSector = findNearbyAreaHierarchySuggestions({
+			coordinates: [16.0485, 47.8305],
+			entryKind: 'sector',
+			manifestEntries: localManifest
+		});
+		expect(nearSector[0]).toMatchObject({
+			parentPath: 'europe/austria/lower-austria/gutensteiner-alpen/hohe-wand/skywalk',
+			source: 'proximity',
+			matchedKind: 'crag'
+		});
 	});
 });
