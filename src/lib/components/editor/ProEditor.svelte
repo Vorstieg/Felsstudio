@@ -12,6 +12,7 @@
 	import { tweened } from 'svelte/motion';
 	import { cubicOut } from 'svelte/easing';
 
+	import BoltChainPanel from './3d/BoltChainPanel.svelte';
 	import Model from '$lib/components/editor/EditorModel.svelte';
 	import EditorInternal from '$lib/components/editor/3d/EditorInternal.svelte';
 	import MapModal from '$lib/components/ui/MapModal.svelte';
@@ -60,6 +61,7 @@
 	topoSession.ui.workspace = getInitialWorkspace();
 
 	let activeTool = $state(getInitialActiveTool());
+	let chainPreview = $state.raw<Point3[]>([]);
 	let toolOptionsOpen = $state(true);
 	let modelComponent = $state<ReturnType<typeof Model> | null>(null);
 	let editorInternal = $state<ReturnType<typeof EditorInternal> | null>(null);
@@ -566,11 +568,14 @@
 
 <!-- Sidebar Area for Children -->
 <div
-	class="fixed {activeTool && activeTool !== 'ai-bolts'
+	class="fixed [&>*]:shrink-0 {activeTool && activeTool !== 'ai-bolts'
 		? 'top-25'
 		: 'top-14'} left-2 z-40 flex flex-col w-80 max-h-[calc(100vh-8rem)] overflow-y-auto custom-scrollbar"
 >
 	{#if activeTool === 'ai-bolts'}
+		{#if topoSession.clustering.rawHits.length > 0}
+			<BoltChainPanel editor={topoSession} onPreview={(points) => (chainPreview = points)} />
+		{/if}
 		{@render children?.()}
 	{/if}
 </div>
@@ -601,6 +606,7 @@
 			<Model
 				bind:this={modelComponent}
 				gltfScene={loadedGltfScene}
+				{chainPreview}
 				{activeTool}
 				bind:selectedIndicesMap
 			>

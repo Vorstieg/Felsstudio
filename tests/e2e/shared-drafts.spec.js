@@ -263,3 +263,50 @@ test('ÖTK polygon capture planning stays visible in the inspector', async ({ pa
 		await expect(page.getByText('Plan a façade mission for ÖTK-Klettergarten.')).toBeVisible();
 	}
 });
+
+test('3D bolt suggestions add a route to the shared draft only after preview', async ({ page }) => {
+	const id = await seedDraft(page);
+	await page.goto(`/topos/3d/upload?draft=${id}`);
+	const launch = page.getByRole('button', { name: 'Launch Workspace' });
+	await expect(launch).toBeEnabled();
+	await page.locator('#glb-model').setInputFiles({
+		name: 'model.glb',
+		mimeType: 'model/gltf-binary',
+		buffer: Buffer.from(
+			JSON.stringify({ asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [] }], nodes: [] })
+		)
+	});
+	const hits = ['bolt', 'bolt', 'anchor'].flatMap((type, z) =>
+		[-2, -1, 1, 2].map((x) => ({
+			class: type,
+			pos: [0, 0, z],
+			cam_pos: [x, -5, z],
+			conf: 0.9,
+			img: `view-${x}.jpg`,
+			cam_dist: 6
+		}))
+	);
+	await page.locator('#project-json').setInputFiles({
+		name: 'project.json',
+		mimeType: 'application/json',
+		buffer: Buffer.from(JSON.stringify({ coordinateSystem: 'Z_UP', hits }))
+	});
+	await launch.click();
+	await page.getByRole('button', { name: 'Route suggestions' }).click();
+	await page.getByRole('button', { name: /Preview 1/ }).click();
+	expect((await readDraft(page, id)).topo.routes).toHaveLength(0);
+	await page.getByRole('button', { name: 'Add route to draft' }).click();
+	await expect
+		.poll(async () => (await readDraft(page, id)).topo.routes)
+		.toMatchObject([
+			{
+				boltAmount: 2,
+				points3D: [
+					[0, 0, 0],
+					[0, 0, 1],
+					[0, 0, 2]
+				]
+			}
+		]);
+	await expect(page.getByRole('button', { name: /Preview 1/ })).toHaveCount(0);
+});

@@ -43,6 +43,19 @@ select the saved capture and reselect the original files to retry missing upload
 Capture deletion is rejected while processing references it; run deletion is
 available only for completed, failed or cancelled runs.
 
+## Preview routes from detected bolts
+
+In the 3D editor, open **AI Bolts → Route suggestions** and select a preview.
+The blue line connects at least two detected bolts to a detected anchor. Check
+the line from several angles, especially where routes cross. The preview can
+show through the mesh. It starts at the lowest matched bolt and can omit
+sections where detections are missing or ambiguous.
+
+Choose **Add route to draft** to create an editable route with linked bolts,
+a belay and a bolt count that excludes the belay. Undo reverses the whole
+addition. Changing cluster filters clears the preview and can change the
+suggestions. Check for duplicates after adjusting filters.
+
 ## Restart from a pipeline step
 
 On a completed, failed or cancelled run, open **Advanced options**, select

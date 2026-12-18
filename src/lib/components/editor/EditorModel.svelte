@@ -17,6 +17,7 @@
 	type Props = {
 		gltfScene?: THREE.Group | null;
 		activeTool: string | null;
+		chainPreview?: Point3[];
 		selectedIndicesMap?: Map<string, Set<number>>;
 		children?: Snippet;
 	};
@@ -41,6 +42,7 @@
 	let {
 		gltfScene = null,
 		activeTool,
+		chainPreview = [],
 		selectedIndicesMap = $bindable(new Map()),
 		children
 	}: Props = $props();
@@ -753,6 +755,19 @@
 	{/each}
 
 	{#if activeTool === 'ai-bolts'}
+		{#if chainPreview.length > 1}
+			<T.Mesh renderOrder={10}>
+				<MeshLineGeometry points={chainPreview.map((point) => new Vector3(...point))} />
+				<MeshLineMaterial
+					color="#0075de"
+					width={4}
+					attenuate={false}
+					depthTest={false}
+					depthWrite={false}
+					transparent
+				/>
+			</T.Mesh>
+		{/if}
 		{#each visualClusters as cluster (cluster.id)}
 			{@const isSelected = topoSession.clustering.selectedClusterId === cluster.id}
 			{@const isLocked = topoSession.clustering.lockedClusterId === cluster.id}
