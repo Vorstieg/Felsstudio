@@ -24,6 +24,7 @@ type BrushEdgeOptions = {
 	sampleSpacingPx?: number;
 	candidateSpacingPx?: number;
 	minimumConfidence?: number;
+	pinEndpoints?: boolean;
 };
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
@@ -190,6 +191,7 @@ export function findBrushImageEdge(
 		maskContains,
 		sampleSpacingPx = 5,
 		candidateSpacingPx = 2,
+		pinEndpoints = false,
 		minimumConfidence = 0.32
 	}: BrushEdgeOptions = {}
 ): { points: Point2D[]; confidence: number } | null {
@@ -214,10 +216,13 @@ export function findBrushImageEdge(
 		((y / imageData.height) * placement.height + placement.y) / canvas.height
 	];
 	const layers = imageStroke.map((anchor, index) => {
+		// Manual control points must remain exact when joining successive spans.
+		if (pinEndpoints && (index === 0 || index === imageStroke.length - 1))
+			return [{ point: anchor, offset: 0, score: 0, total: 0, previous: -1 }];
 		const before = imageStroke[Math.max(0, index - 1)];
 		const after = imageStroke[Math.min(imageStroke.length - 1, index + 1)];
 		const length = Math.max(distance(before, after), 1e-6);
-		return candidatesAt(
+		const layer = candidatesAt(
 			anchor,
 			[(after[0] - before[0]) / length, (after[1] - before[1]) / length],
 			radius,
@@ -226,6 +231,11 @@ export function findBrushImageEdge(
 			contains,
 			toMaskPoint
 		);
+		if (pinEndpoints) {
+			// Prefer evidence close to the guide when multiple edges compete.
+			for (const c of layer) c.score -= 0.12 * (c.offset / radius) ** 2;
+		}
+		return layer;
 	});
 	if (layers.some((layer) => !layer.length)) return null;
 
@@ -242,8 +252,10 @@ export function findBrushImageEdge(
 			let bestIndex = -1;
 			for (let index = 0; index < previous.length; index++) {
 				const prior = previous[index];
-				const penalty =
-					Math.min(Math.abs(candidate.offset - prior.offset) / Math.max(radius, 1), 1) * 0.55;
+				const shift = Math.abs(candidate.offset - prior.offset);
+				const penalty = pinEndpoints
+					? (0.24 * shift) / sampleSpacingPx + 0.1 * (shift / sampleSpacingPx) ** 2
+					: Math.min(shift / Math.max(radius, 1), 1) * 0.55;
 				if (prior.total - penalty > best) {
 					best = prior.total - penalty;
 					bestIndex = index;

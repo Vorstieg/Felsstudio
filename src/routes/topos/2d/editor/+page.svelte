@@ -307,7 +307,15 @@
 	}
 </script>
 
-<Topo2DEditor {editorState} bind:this={editor2D} />
+<Topo2DEditor {editorState} bind:this={editor2D}>
+	{#if hasVisibleToolOptions && editorState.ui.activeTool === 'outline'}
+		<OutlineToolOptions
+			{outlineTool}
+			bind:selectedOutlineStyle={editorState.ui.selectedOutlineStyle}
+			onClose={() => (toolOptionsOpen = false)}
+		/>
+	{/if}
+</Topo2DEditor>
 
 {#if editorState.ui.previewMode}
 	<div
@@ -370,13 +378,7 @@
 	errorMessage={saveError}
 />
 {#if hasVisibleToolOptions}
-	{#if editorState.ui.activeTool === 'outline'}
-		<OutlineToolOptions
-			{outlineTool}
-			bind:selectedOutlineStyle={editorState.ui.selectedOutlineStyle}
-			onClose={() => (toolOptionsOpen = false)}
-		/>
-	{:else if editorState.ui.activeTool === 'text'}
+	{#if editorState.ui.activeTool === 'text'}
 		<TextToolOptions
 			textTool={editor2D?.getCurrentTool?.() as TextTool | undefined}
 			open={toolOptionsOpen}

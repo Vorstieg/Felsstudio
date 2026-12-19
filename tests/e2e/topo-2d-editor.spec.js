@@ -13,7 +13,8 @@ const SAMPLE_OVERLAY_SVG = `data:image/svg+xml;utf8,${encodeURIComponent(
 	'<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="#f59e0b"/></svg>'
 )}`;
 
-async function seed2DDraft(page) {
+async function seed2DDraft(page, topo = null) {
+	await page.addInitScript(() => localStorage.setItem('felsstudio_locale', 'en'));
 	await page.route('**/api/auth/get-session', (route) =>
 		route.fulfill({ contentType: 'application/json', body: 'null' })
 	);
@@ -23,7 +24,7 @@ async function seed2DDraft(page) {
 	await page.goto('/');
 	await expect(page.getByText('Select Environment', { exact: true })).toBeVisible();
 	return page.evaluate(
-		async ({ bg, icon, overlay }) => {
+		async ({ bg, icon, overlay, topo }) => {
 			const { draftsState } = await import('/src/lib/state/drafts.svelte.ts');
 			const { createDraft } = await import('/src/lib/state/shared-draft.ts');
 			const draft = createDraft('2d', {
@@ -111,10 +112,11 @@ async function seed2DDraft(page) {
 				activeWorkspaceEntryPath: 'sonnenwand',
 				activeMetadataTarget: 'sonnenwand'
 			});
+			if (topo) draft.workspace.topo = topo;
 			await draftsState.save(draft);
 			return draft.id;
 		},
-		{ bg: SAMPLE_BG_SVG, icon: SAMPLE_ICON_SVG, overlay: SAMPLE_OVERLAY_SVG }
+		{ topo, bg: SAMPLE_BG_SVG, icon: SAMPLE_ICON_SVG, overlay: SAMPLE_OVERLAY_SVG }
 	);
 }
 
@@ -181,4 +183,746 @@ test('2D editor renders routes, custom icons, overlay layers, preview mode, and 
 	expect(html).toContain('Directissima');
 	expect(html).toContain('Nordkante');
 	expect(html).toContain('Mountain Hut');
+});
+
+test('photo detections stay private to the preview until reviewed and accepted', async ({
+	page
+}) => {
+	const draftId = await seed2DDraft(page, { routes: [], image2D: null });
+	await page.goto(`/topos/2d/editor?draft=${draftId}`);
+	const svg = page.getByTestId('topo-2d-canvas');
+	await expect(svg).toBeVisible();
+
+	const png = await page.evaluate(() => {
+		const image = document.createElement('canvas');
+		image.width = 1200;
+		image.height = 800;
+		return image.toDataURL().split(',')[1];
+	});
+
+	const result = {
+		width: 1200,
+		height: 800,
+		detections: [
+			{ class: 'bolt', bbox: [590, 390, 610, 410], confidence: 0.94 },
+			{ class: 'bolt', bbox: [590, 490, 610, 510], confidence: 0.8 },
+			{ class: 'anchor', bbox: [590, 190, 610, 210], confidence: 0.7 },
+			{ class: 'bolt', bbox: [590, 290, 610, 310], confidence: 0.6 }
+		]
+	};
+	let cancelled = false;
+	let uploads = 0;
+	await page.route('**/api/processing/photos**', async (route) => {
+		const request = route.request();
+		if (request.method() === 'DELETE') return route.fulfill({ status: 204 });
+		if (request.url().endsWith('/cancel')) {
+			cancelled = true;
+			return route.fulfill({ json: { id: 'preview', status: 'cancelled' } });
+		}
+		if (request.method() === 'POST') {
+			expect(request.headers()['content-type']).toBe('image/png');
+			uploads++;
+			if (uploads === 2) return route.fulfill({ status: 503 });
+			return route.fulfill({ status: 202, json: { id: 'preview', status: 'queued', progress: 0 } });
+		}
+		return route.fulfill({
+			json:
+				uploads === 1
+					? { id: 'preview', status: 'processing', progress: 25 }
+					: { id: 'preview', status: 'completed', progress: 100, result }
+		});
+	});
+	await page
+		.getByRole('button', { name: /photo tools/i })
+		.first()
+		.click();
+	await page
+		.getByRole('dialog')
+		.locator('input[type="file"]')
+		.first()
+		.setInputFiles({
+			name: 'wall.png',
+			mimeType: 'image/png',
+			buffer: Buffer.from(png, 'base64')
+		});
+	const detect = page.getByTestId('photo-detect');
+	await detect.click();
+	await expect(page.getByRole('dialog').getByRole('status')).toContainText('25 %');
+	await page.getByTestId('photo-cancel').click();
+	await expect.poll(() => cancelled).toBe(true);
+	await detect.click();
+	await expect(page.getByRole('dialog').getByRole('status')).toContainText('Detection failed');
+	await detect.click();
+
+	const markers = page.getByTestId('photo-marker');
+	const symbols = svg.locator('g.symbols-layer g.symbol-group');
+	await expect(markers).toHaveCount(4);
+	await expect(symbols).toHaveCount(0);
+	const first = await markers.first().boundingBox();
+	const bounds = await svg.boundingBox();
+	const x = first.x + first.width / 2;
+	const y = first.y + first.height / 2;
+	expect(Math.abs(x - bounds.x - bounds.width / 2)).toBeLessThan(2);
+	expect(Math.abs(y - bounds.y - bounds.height / 2)).toBeLessThan(2);
+	await page.mouse.move(x, y);
+	await page.mouse.down();
+	await page.mouse.move(x + 24, y, { steps: 4 });
+	await page.mouse.up();
+	expect((await markers.first().boundingBox()).x).toBeCloseTo(first.x + 24, 0);
+	await page.getByTestId('photo-type').selectOption('belay');
+	await page.getByTestId('photo-accept').click();
+	await expect(symbols).toHaveCount(1);
+	await markers.first().click();
+	await page.getByTestId('photo-reject').click();
+	await expect(markers).toHaveCount(2);
+	await page.getByTestId('photo-accept-all').click();
+	await expect(symbols).toHaveCount(3);
+	await page.keyboard.press('Control+z');
+	await expect(symbols).toHaveCount(1);
+	await page.keyboard.press('Control+y');
+	await expect(symbols).toHaveCount(3);
+	await expect
+		.poll(() =>
+			page.evaluate(async (id) => {
+				const { draftsState } = await import('/src/lib/state/drafts.svelte.ts');
+				const draft = await draftsState.get(id);
+				return draft.workspace.topo.fixPoints?.map((point) => point.type);
+			}, draftId)
+		)
+		.toEqual(['belay', 'belay', 'bolt']);
+	await page.reload();
+	await expect(symbols).toHaveCount(3);
+	await expect(markers).toHaveCount(0);
+});
+
+test('2D route suggestion previews the edited fixpoints and supports undo and redo', async ({
+	page
+}) => {
+	const wall = process.env.WALL_PHOTO;
+	if (wall)
+		await page.route('**/route-photo.jpg', (route) =>
+			route.fulfill({ path: wall, contentType: 'image/jpeg' })
+		);
+	const draftId = await seed2DDraft(page, {
+		image2D: wall ? '/route-photo.jpg' : SAMPLE_BG_SVG,
+		imageAspectRatio: wall ? 3072 / 4080 : 1.5,
+		routes: [],
+		fixPoints: [
+			[0.43, 0.82],
+			[0.44, 0.64],
+			[0.48, 0.49],
+			[0.5, 0.36],
+			[0.49, 0.25],
+			[0.54, 0.16]
+		].map((position2D, i) => ({
+			id: 'symbol-' + i,
+			type: i === 5 ? 'belay' : 'bolt',
+			position2D,
+			scale2D: i === 5 ? 1 : 0.5
+		}))
+	});
+	await page.goto(`/topos/2d/editor?draft=${draftId}`);
+	const lines = page.getByTestId('topo-2d-canvas').locator('g.routes-layer path.main-path');
+	await page
+		.getByRole('button', { name: /photo tools/i })
+		.first()
+		.click();
+	await page.getByTestId('photo-routes').click();
+	await page.getByTestId('photo-route-preview').click();
+	await expect(page.getByTestId('photo-route-line')).toBeVisible();
+	await expect(lines).toHaveCount(0);
+	if (wall) await page.screenshot({ path: 'artifacts/topo-automation/route-preview.png' });
+	await page.getByTestId('photo-route-add').click();
+	await expect(lines).toHaveCount(1);
+	await expect(page.getByTestId('photo-route-preview')).toHaveCount(0);
+	await page.keyboard.press('Control+z');
+	await expect(lines).toHaveCount(0);
+	await page.keyboard.press('Control+y');
+	await expect(lines).toHaveCount(1);
+	if (wall) await page.screenshot({ path: 'artifacts/topo-automation/route-added.png' });
+});
+
+test('rock prompts refine one editable outline before acceptance', async ({ page }) => {
+	await page.goto('about:blank');
+	const image2D = await page.evaluate(() => {
+		const canvas = document.createElement('canvas');
+		canvas.width = 900;
+		canvas.height = 600;
+		return canvas.toDataURL();
+	});
+	const draftId = await seed2DDraft(page, { image2D, imageAspectRatio: 1.5, routes: [] });
+	const clicks = [];
+	await page.route('**/api/processing/photos**', async (route) => {
+		const req = route.request();
+		if (req.method() === 'DELETE') return route.fulfill({ status: 204 });
+		clicks.push(JSON.parse(new URL(req.url()).searchParams.get('points')));
+		const outline = [
+			[100, 100],
+			[800, 100],
+			[800, 500],
+			[100, 500 - clicks.length * 25]
+		];
+		return route.fulfill({
+			json: { id: 'segment', status: 'completed', result: { width: 900, height: 600, outline } }
+		});
+	});
+	await page.goto('/topos/2d/editor?draft=' + draftId);
+	await page
+		.getByRole('button', { name: /^outline/i })
+		.first()
+		.click();
+	await page.getByTestId('outline-mode-mask').click();
+	const target = page.getByTestId('rock-target');
+	const preview = page.getByTestId('rock-preview');
+	const outlines = page.getByTestId('topo-2d-canvas').locator('g.outline-group');
+	await target.click();
+	await expect(preview).toBeVisible();
+	const initial = await preview.getAttribute('points');
+	await page.getByTestId('rock-exclude').click();
+	const bounds = await target.boundingBox();
+	await target.click({ position: { x: bounds.width * 0.55, y: bounds.height * 0.6 } });
+	await expect(preview).not.toHaveAttribute('points', initial);
+	expect(clicks[1].map((p) => p[2])).toEqual([1, 0]);
+	expect(clicks[1][0][0]).toBeCloseTo(0.5, 2);
+	expect(clicks[1][1][1]).toBeCloseTo(0.6, 2);
+	await expect(outlines).toHaveCount(0);
+	await page.getByTestId('rock-accept').click();
+	await expect(outlines).toHaveCount(1);
+	await expect(preview).toHaveCount(0);
+	await page.keyboard.press('Control+z');
+	await expect(outlines).toHaveCount(0);
+	await page.keyboard.press('Control+y');
+	await expect(outlines).toHaveCount(1);
+});
+
+test('magnetic outline follows a ledge locally and commits the pinned spans together', async ({
+	page
+}) => {
+	const wall = process.env.TRACE_PHOTO;
+	if (wall)
+		await page.route('**/trace-photo.jpg', (route) =>
+			route.fulfill({ path: wall, contentType: 'image/jpeg' })
+		);
+	const image2D = wall
+		? '/trace-photo.jpg'
+		: await page.evaluate(() => {
+				const canvas = document.createElement('canvas');
+				canvas.width = 960;
+				canvas.height = 540;
+				const ctx = canvas.getContext('2d');
+				ctx.fillStyle = '#eee';
+				ctx.fillRect(0, 0, 960, 540);
+				ctx.fillStyle = '#333';
+				ctx.beginPath();
+				ctx.moveTo(0, 270);
+				ctx.lineTo(336, 270);
+				ctx.quadraticCurveTo(408, 246, 480, 270);
+				ctx.lineTo(960, 270);
+				ctx.lineTo(960, 540);
+				ctx.lineTo(0, 540);
+				ctx.fill();
+				return canvas.toDataURL();
+			});
+	let uploads = 0;
+	page.on('request', (req) => {
+		if (req.url().includes('/processing/photos')) uploads++;
+	});
+	const draftId = await seed2DDraft(page, { image2D, imageAspectRatio: 16 / 9, routes: [] });
+	await page.goto('/topos/2d/editor?draft=' + draftId);
+	await page
+		.getByRole('button', { name: /^outline/i })
+		.first()
+		.click();
+	await page.getByTestId('outline-mode-trace').click();
+	const target = page.getByTestId('trace-target');
+	await expect(target).toBeVisible();
+	const b = await target.boundingBox();
+	const at = (x, y) => [b.x + b.width * x, b.y + b.height * y];
+	const a = wall ? at(0.34, 0.55) : at(0.35, 0.5);
+	const mid = wall ? at(0.456, 0.39) : at(0.5, 0.5);
+	const end = wall ? at(0.592, 0.335) : at(0.63, 0.5);
+	await page.mouse.click(...a);
+	await page.mouse.move(...mid, { steps: 10 });
+	const preview = page.getByTestId('trace-preview');
+	await expect(preview).toBeVisible();
+	if (!wall) expect((await preview.getAttribute('points')).split(' ').length).toBeGreaterThan(2);
+	await page.mouse.click(...mid);
+	await page.getByTestId('trace-undo').click();
+	await expect(page.getByTestId('trace-fixed')).toHaveCount(0);
+	await page.mouse.click(...mid);
+	await page.keyboard.down('Shift');
+	await page.mouse.move(...end);
+	await expect(preview).toHaveAttribute('stroke-dasharray', /.+/);
+	await page.keyboard.up('Shift');
+	await page.mouse.move(end[0] - 1, end[1]);
+	await page.mouse.move(...end);
+	const outlines = page.getByTestId('topo-2d-canvas').locator('g.outline-group');
+	await expect(outlines).toHaveCount(0);
+	if (wall) await page.screenshot({ path: 'artifacts/topo-automation/trace-preview.png' });
+	await page.mouse.dblclick(...end);
+	await expect(outlines).toHaveCount(1);
+	if (wall) await page.screenshot({ path: 'artifacts/topo-automation/trace-finished.png' });
+	await page.keyboard.press('Control+z');
+	await expect(outlines).toHaveCount(0);
+	await page.keyboard.press('Control+y');
+	await expect(outlines).toHaveCount(1);
+	await page.mouse.move(...a);
+	await page.mouse.down();
+	await page.mouse.move(...mid, { steps: 18 });
+	await page.mouse.up();
+	await page.getByTestId('trace-finish').click();
+	await expect(outlines).toHaveCount(2);
+	await page.getByTestId('outline-mode-brush').click();
+	await expect(target).toHaveCount(0);
+	await expect(page.getByText('Follow photo edges')).toHaveCount(0);
+	await page.mouse.move(...a);
+	await page.mouse.down();
+	await page.mouse.move(...mid, { steps: 12 });
+	await page.mouse.up();
+	await expect(outlines).toHaveCount(3);
+	await expect
+		.poll(() =>
+			page.evaluate(async (id) => {
+				const { draftsState } = await import('/src/lib/state/drafts.svelte.ts');
+				return (await draftsState.get(id)).workspace.topo.outlines?.map((o) => o.closed);
+			}, draftId)
+		)
+		.toEqual([false, false, true]);
+	expect(uploads).toBe(0);
+});
+
+test('guided route alternatives, corrections, cancellation and draft history', async ({ page }) => {
+	const fixPoints = [
+		[0.5, 0.85],
+		[0.5, 0.7],
+		[0.465, 0.55],
+		[0.535, 0.55],
+		[0.5, 0.4],
+		[0.5, 0.25]
+	].map((position2D, i) => ({ id: 'guide-' + i, position2D, type: i === 5 ? 'belay' : 'bolt' }));
+	const draftId = await seed2DDraft(page, {
+		image2D: SAMPLE_BG_SVG,
+		imageAspectRatio: 1.5,
+		routes: [],
+		fixPoints
+	});
+	await page.goto('/topos/2d/editor?draft=' + draftId);
+	const lines = page.getByTestId('topo-2d-canvas').locator('g.routes-layer path.main-path');
+	await page
+		.getByRole('button', { name: /photo tools/i })
+		.first()
+		.click();
+	await page.getByTestId('photo-routes').click();
+	await page.getByTestId('photo-route-guided').click();
+	const point = (i) => page.locator('[data-testid="photo-route-point"][data-id="guide-' + i + '"]');
+	const line = page.getByTestId('photo-route-line');
+	await point(5).click();
+	await point(0).click();
+	await expect(line).toBeVisible();
+	const initial = await line.getAttribute('points');
+	await page.getByTestId('photo-route-alternative').nth(1).click();
+	await expect(line).not.toHaveAttribute('points', initial);
+	await page.getByTestId('photo-route-reset').click();
+	await expect(line).toHaveCount(0);
+	await expect(lines).toHaveCount(0);
+	await point(0).click();
+	await point(5).click();
+	const matched = (await point(2).getAttribute('data-state')) === 'matched' ? 2 : 3;
+	await point(matched).click();
+	await expect(point(matched)).toHaveAttribute('data-state', 'excluded');
+	await point(matched).click();
+	await expect(point(matched)).toHaveAttribute('data-state', 'included');
+	const add = page.getByTestId('photo-route-add');
+	await add.click();
+	await expect(lines).toHaveCount(1);
+	await page.keyboard.press('Control+z');
+	await expect(lines).toHaveCount(0);
+	await page.keyboard.press('Control+y');
+	await expect(lines).toHaveCount(1);
+	const ids = [0, 1, matched, 4, 5];
+	await expect
+		.poll(() =>
+			page.evaluate(async (id) => {
+				const { draftsState } = await import('/src/lib/state/drafts.svelte.ts');
+				const route = (await draftsState.get(id)).workspace.topo.routes[0];
+				return route && [route.fixPoints, route.points2D, route.boltAmount];
+			}, draftId)
+		)
+		.toEqual([ids.map((i) => fixPoints[i].id), ids.map((i) => fixPoints[i].position2D), 4]);
+	await page.reload();
+	await expect(lines).toHaveCount(1);
+	await page
+		.getByRole('button', { name: /photo tools/i })
+		.first()
+		.click();
+	await page.getByTestId('photo-routes').click();
+	await page.getByTestId('photo-route-guided').click();
+	await point(0).click();
+	await point(5).click();
+	await expect(add).toBeDisabled();
+});
+
+test('search a route gap with a native crop, cancel, retry and review a unique detection', async ({
+	page
+}) => {
+	// A portrait sensor image with EXIF orientation 6 displays as 1200 × 800.
+	const sensor = await page.evaluate(() => {
+		const canvas = document.createElement('canvas');
+		canvas.width = 800;
+		canvas.height = 1200;
+		const ctx = canvas.getContext('2d');
+		ctx.fillStyle = 'red';
+		ctx.fillRect(0, 0, 400, 1200);
+		return canvas.toDataURL('image/jpeg').split(',')[1];
+	});
+	const jpeg = Buffer.from(sensor, 'base64');
+	const exif = Buffer.from(
+		'ffe100224578696600004d4d002a00000008000101120003000000010006000000000000',
+		'hex'
+	);
+	const image2D =
+		'data:image/jpeg;base64,' +
+		Buffer.concat([jpeg.subarray(0, 2), exif, jpeg.subarray(2)]).toString('base64');
+	const fixPoints = [0.8, 0.65, 0.35, 0.2].map((y, i) => ({
+		id: 'gap-' + i,
+		position2D: [0.5, y],
+		type: i === 3 ? 'belay' : 'bolt'
+	}));
+	const id = await seed2DDraft(page, { image2D, imageAspectRatio: 1.5, routes: [], fixPoints });
+	let uploads = 0,
+		cancelled = false;
+	await page.route('**/api/processing/photos**', async (route) => {
+		const req = route.request();
+		if (req.method() === 'DELETE') return route.fulfill({ status: 204 });
+		if (req.url().endsWith('/cancel')) {
+			cancelled = true;
+			return route.fulfill({ json: { status: 'cancelled' } });
+		}
+		if (req.method() === 'GET')
+			return route.fulfill({ json: { id: 'gap', status: 'processing', progress: 30 } });
+		const bytes = req.postDataBuffer();
+		expect(req.headers()['content-type']).toBe('image/png');
+		expect(req.url()).toContain('multiScale=true');
+		expect(new URL(req.url()).searchParams.get('confidence')).toBe('0.1');
+		const width = bytes.readUInt32BE(16),
+			height = bytes.readUInt32BE(20);
+		expect(Math.abs(width - 216)).toBeLessThan(3);
+		expect(Math.abs(height - 384)).toBeLessThan(3);
+		uploads++;
+		if (uploads === 1)
+			return route.fulfill({ json: { id: 'gap', status: 'processing', progress: 30 } });
+		if (uploads === 2) return route.fulfill({ status: 503 });
+		const reds = await page.evaluate(
+			async (data) => {
+				const img = new Image();
+				img.src = data;
+				await img.decode();
+				const canvas = document.createElement('canvas');
+				canvas.width = img.width;
+				canvas.height = img.height;
+				const ctx = canvas.getContext('2d');
+				ctx.drawImage(img, 0, 0);
+				return [10, img.height - 10].map((y) => ctx.getImageData(10, y, 1, 1).data[0]);
+			},
+			'data:image/png;base64,' + bytes.toString('base64')
+		);
+		expect(reds[0]).toBeGreaterThan(240);
+		expect(reds[1]).toBeLessThan(15);
+		const detections = [0, 1, 120].map((dy, i) => ({
+			class: 'bolt',
+			confidence: 0.8 - i * 0.1,
+			bbox: [width / 2 - 10, height / 2 - 10 + dy, width / 2 + 10, height / 2 + 10 + dy]
+		}));
+		return route.fulfill({
+			json: { id: 'gap', status: 'completed', result: { width, height, detections } }
+		});
+	});
+	await page.goto('/topos/2d/editor?draft=' + id);
+	const el = (name) => page.getByTestId('photo-' + name);
+	await page
+		.getByRole('button', { name: /photo tools/i })
+		.first()
+		.click();
+	await el('routes').click();
+	await el('route-guided').click();
+	await el('route-point').first().click();
+	await el('route-point').last().click();
+	await expect(el('gap')).toBeVisible();
+	await el('gap-search').click();
+	await expect(page.getByRole('dialog').getByRole('status')).toContainText('30 %');
+	await el('cancel').click();
+	await expect.poll(() => cancelled).toBe(true);
+	await el('gap-search').click();
+	await expect(page.getByRole('dialog').getByRole('status')).toContainText('Detection failed');
+	await el('route-back').click();
+	await el('gap-search').click();
+	await expect(el('marker')).toHaveCount(1);
+	const symbols = page.getByTestId('topo-2d-canvas').locator('g.symbols-layer g.symbol-group');
+	await expect(symbols).toHaveCount(4);
+	await el('accept').click();
+	await expect(symbols).toHaveCount(5);
+	await expect(el('gap')).toHaveCount(0);
+	await expect(el('route-point').last()).toHaveAttribute('data-state', 'matched');
+	await el('route-add').click();
+	await expect
+		.poll(() =>
+			page.evaluate(async (id) => {
+				const { draftsState } = await import('/src/lib/state/drafts.svelte.ts');
+				return (await draftsState.get(id)).workspace.topo.routes[0]?.boltAmount;
+			}, id)
+		)
+		.toBe(4);
+});
+
+test('freehand guidance follows a bend in reverse and saves only corrected fixpoints', async ({
+	page
+}) => {
+	const fixPoints = [
+		[0.45, 0.82],
+		[0.52, 0.68],
+		[0.585, 0.54],
+		[0.52, 0.4],
+		[0.45, 0.26],
+		[0.45, 0.54]
+	].map((position2D, i) => ({ id: 'curve-' + i, position2D, type: i === 4 ? 'belay' : 'bolt' }));
+	const id = await seed2DDraft(page, {
+		image2D: SAMPLE_BG_SVG,
+		imageAspectRatio: 1.5,
+		routes: [],
+		fixPoints
+	});
+	let requests = 0;
+	await page.route('**/api/processing/**', (route) => {
+		requests++;
+		return route.abort();
+	});
+	await page.goto('/topos/2d/editor?draft=' + id);
+	const el = (name) => page.getByTestId('photo-route-' + name);
+	const point = (i) => page.locator('[data-testid="photo-route-point"][data-id="curve-' + i + '"]');
+	const lines = page.getByTestId('topo-2d-canvas').locator('g.routes-layer path.main-path');
+	await page
+		.getByRole('button', { name: /photo tools/i })
+		.first()
+		.click();
+	await page.getByTestId('photo-routes').click();
+	await el('guided').click();
+	await expect(point(0)).toBeVisible();
+	const centers = await Promise.all(
+		fixPoints.map((_, i) =>
+			point(i).evaluate((node) => {
+				const { x, y } = new DOMPoint(0, 0).matrixTransform(node.getScreenCTM());
+				return { x, y };
+			})
+		)
+	);
+	await el('draw').click();
+	await expect(el('target')).toBeVisible();
+	await el('draw').click();
+	await expect(el('target')).toHaveCount(0);
+	await expect(el('line')).toHaveCount(0);
+	await el('draw').click();
+	await page.mouse.move(centers[4].x, centers[4].y);
+	await page.mouse.down();
+	for (const i of [3, 2, 1, 0])
+		await page.mouse.move(centers[i].x + 3, centers[i].y + 2, { steps: 8 });
+	await expect(el('stroke')).toBeVisible();
+	await page.mouse.up();
+	await expect(el('line')).toBeVisible();
+	await expect(point(2)).toHaveAttribute('data-state', 'matched');
+	await expect(point(5)).toHaveAttribute('data-state', 'free');
+	await expect(lines).toHaveCount(0);
+	await point(2).click();
+	await expect(point(2)).toHaveAttribute('data-state', 'excluded');
+	await point(5).click();
+	await expect(point(5)).toHaveAttribute('data-state', 'included');
+	await el('add').click();
+	await expect(lines).toHaveCount(1);
+	await expect(el('stroke')).toHaveCount(0);
+	await page.keyboard.press('Control+z');
+	await expect(lines).toHaveCount(0);
+	await page.keyboard.press('Control+y');
+	await expect(lines).toHaveCount(1);
+	const expected = [0, 1, 5, 3, 4].map((i) => fixPoints[i]);
+	await expect
+		.poll(() =>
+			page.evaluate(async (id) => {
+				const { draftsState } = await import('/src/lib/state/drafts.svelte.ts');
+				const topo = (await draftsState.get(id)).workspace.topo;
+				const route = topo.routes[0];
+				return route && [topo.fixPoints.length, route.fixPoints, route.points2D, route.boltAmount];
+			}, id)
+		)
+		.toEqual([6, expected.map((p) => p.id), expected.map((p) => p.position2D), 4]);
+	await page.reload();
+	await expect(lines).toHaveCount(1);
+	await expect(el('stroke')).toHaveCount(0);
+	expect(requests).toBe(0);
+});
+
+test('one photo pass keeps weaker detections separate from accept-all and history', async ({
+	page
+}) => {
+	const image2D = await page.evaluate(() => {
+		const canvas = document.createElement('canvas');
+		canvas.width = 900;
+		canvas.height = 600;
+		return canvas.toDataURL();
+	});
+	const id = await seed2DDraft(page, { image2D, imageAspectRatio: 1.5, routes: [] });
+	const floors = [];
+	await page.route('**/api/processing/photos**', async (route) => {
+		const req = route.request();
+		if (req.method() === 'DELETE') return route.fulfill({ status: 204 });
+		const floor = Number(new URL(req.url()).searchParams.get('confidence'));
+		floors.push(floor);
+		const detections = [0.3, 0.299, 0.15, 0.23, 0.12]
+			.map((confidence, i) => {
+				const x = [420, 490, 560, 491, 620][i];
+				return { confidence, class: 'bolt', bbox: [x - 8, 292, x + 8, 308] };
+			})
+			.filter((d) => d.confidence >= floor);
+		return route.fulfill({
+			json: {
+				id: 'progressive',
+				status: 'completed',
+				result: { width: 900, height: 600, detections }
+			}
+		});
+	});
+	await page.goto('/topos/2d/editor?draft=' + id);
+	const el = (name) => page.getByTestId('photo-' + name);
+	const symbols = page.getByTestId('topo-2d-canvas').locator('g.symbols-layer g.symbol-group');
+	await page
+		.getByRole('button', { name: /photo tools/i })
+		.first()
+		.click();
+	await el('detect').click();
+	await expect(el('marker')).toHaveCount(1);
+	await el('accept-all').click();
+	await expect(symbols).toHaveCount(1);
+	await expect(el('marker')).toHaveCount(0);
+	await el('review-weaker').click();
+	await expect(el('marker')).toHaveCount(2);
+	expect(floors).toEqual([0.15]);
+	await el('type').selectOption('belay');
+	await el('accept-all').click();
+	await expect(symbols).toHaveCount(3);
+	await page.keyboard.press('Control+z');
+	await expect(symbols).toHaveCount(1);
+	await page.keyboard.press('Control+y');
+	await expect(symbols).toHaveCount(3);
+	await expect
+		.poll(() =>
+			page.evaluate(async (id) => {
+				const { draftsState } = await import('/src/lib/state/drafts.svelte.ts');
+				return (await draftsState.get(id)).workspace.topo.fixPoints?.map((p) => p.type);
+			}, id)
+		)
+		.toEqual(['bolt', 'belay', 'bolt']);
+	await page.keyboard.press('Control+z');
+	await el('detect').click();
+	await expect(el('review-weaker')).toBeVisible();
+	await el('skip-weaker').click();
+	await expect(el('marker')).toHaveCount(0);
+	await el('confidence').fill('0.12');
+	await el('detect').click();
+	await expect(el('marker')).toHaveCount(3);
+	expect(floors).toEqual([0.15, 0.15, 0.12]);
+	await el('routes').click();
+	await el('bolts').click();
+	await expect(el('marker')).toHaveCount(0);
+	await expect(el('review-weaker')).toHaveCount(0);
+	await expect(symbols).toHaveCount(1);
+});
+
+test('2D outline structures mode detects depth lines and supports 2-click guided tracing', async ({
+	page
+}) => {
+	const image2D = await page.evaluate(() => {
+		const canvas = document.createElement('canvas');
+		canvas.width = 600;
+		canvas.height = 400;
+		const ctx = canvas.getContext('2d');
+		ctx.fillStyle = '#9ca3af';
+		ctx.fillRect(0, 0, 600, 400);
+		return canvas.toDataURL('image/png');
+	});
+	const id = await seed2DDraft(page, { image2D, imageAspectRatio: 1.5, routes: [] });
+	const guideData = Buffer.alloc(40 * 28, 180).toString('base64');
+	const modes = [];
+	await page.route('**/api/processing/photos**', async (route) => {
+		const req = route.request();
+		if (req.method() === 'DELETE') return route.fulfill({ status: 204 });
+		modes.push(new URL(req.url()).searchParams.get('mode'));
+		return route.fulfill({
+			json: {
+				id: 'structures-job',
+				status: 'completed',
+				progress: 100,
+				result: {
+					width: 600,
+					height: 400,
+					lines: [
+						[
+							[60, 80],
+							[300, 180],
+							[540, 260]
+						],
+						[
+							[120, 320],
+							[480, 320]
+						]
+					],
+					guide: { width: 40, height: 28, data: guideData }
+				}
+			}
+		});
+	});
+
+	await page.goto('/topos/2d/editor?draft=' + id);
+	await page
+		.getByRole('button', { name: /^outline/i })
+		.first()
+		.click();
+	await page.getByTestId('outline-mode-structures').click();
+	await page.getByTestId('structures-detect').click();
+
+	await expect(page.getByTestId('structure-proposal')).toHaveCount(2);
+	expect(modes).toEqual(['structures']);
+
+	const clickLine = async (locator) => {
+		const [x, y] = await locator.evaluate((el) => {
+			const pt = el.getPointAtLength(el.getTotalLength() / 2).matrixTransform(el.getScreenCTM());
+			return [pt.x, pt.y];
+		});
+		await page.mouse.click(x, y);
+	};
+
+	// Select and add the first proposed line
+	await clickLine(page.getByTestId('structure-hit').first());
+	await page.getByTestId('structures-add').click();
+	await expect(page.getByTestId('structure-proposal')).toHaveCount(1);
+
+	// Dismiss the second proposed line
+	await clickLine(page.getByTestId('structure-hit').first());
+	await page.getByTestId('structures-dismiss').click();
+	await expect(page.getByTestId('structure-proposal')).toHaveCount(0);
+
+	// Use 2-click guided trace to add a second outline
+	await page.getByTestId('structures-trace').click();
+	const target = page.getByTestId('structure-trace-target');
+	const box = await target.boundingBox();
+	await page.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.35);
+	await expect(page.getByTestId('structure-trace-start')).toHaveCount(1);
+	await page.mouse.click(box.x + box.width * 0.6, box.y + box.height * 0.65);
+
+	await expect
+		.poll(() =>
+			page.evaluate(async (draftId) => {
+				const { draftsState } = await import('/src/lib/state/drafts.svelte.ts');
+				const draft = await draftsState.get(draftId);
+				return draft.workspace.topo.outlines?.length ?? 0;
+			}, id)
+		)
+		.toBe(2);
 });

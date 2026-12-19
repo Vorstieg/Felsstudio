@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { _ } from 'svelte-i18n';
 	import {
 		OUTLINE_FILL_COLORS,
@@ -12,14 +13,25 @@
 	import type { OutlineTool } from './OutlineTool.svelte.ts';
 	import type { OutlinePresetId } from '$lib/assets/js/outline-geometry.ts';
 	type OutlineStyle = (typeof OUTLINE_STYLES)[number]['id'];
-	type OutlineMode = 'polyline' | 'rectangle' | 'circle' | 'freehand' | 'brush' | 'preset';
+	import PhotoTrace from '../2d/PhotoTrace.svelte';
+	import PhotoOutline from '../2d/PhotoOutline.svelte';
+	import PhotoStructures from '../2d/PhotoStructures.svelte';
 
 	let {
 		outlineTool = null,
 		selectedOutlineStyle = $bindable('rock'),
 		onClose = () => {}
-	}: { outlineTool?: OutlineTool | null; selectedOutlineStyle?: OutlineStyle; onClose?: (() => void) | null } = $props();
+	}: {
+		outlineTool?: OutlineTool | null;
+		selectedOutlineStyle?: OutlineStyle;
+		onClose?: (() => void) | null;
+	} = $props();
 
+	let source = $derived(outlineTool?.state.topo.image2D);
+	// The preview overlay lives in this panel. Restore normal canvas input when it closes.
+	onDestroy(() => {
+		if (outlineTool?.photoMode) outlineTool.setMode('polyline');
+	});
 	const actions = createOutlineToolOptionsLogic(() => outlineTool);
 
 	function fillSwatchStyle(color: (typeof OUTLINE_FILL_COLORS)[number]): string {
@@ -38,12 +50,17 @@
 				{#each OUTLINE_MODES as mode}
 					<button
 						type="button"
-						class="flex flex-col items-center gap-1 p-2 rounded-sm transition-none {outlineTool.mode ===
+						class="flex flex-col items-center gap-1 p-2 rounded-sm transition-none disabled:opacity-40 {outlineTool.mode ===
 						mode.id
 							? 'bg-creator-blue text-white'
 							: 'bg-black/5 text-warm-gray-500 hover:bg-black/10'}"
-							onclick={() => actions.setMode(mode.id as OutlineMode)}
-						title={$_(mode.labelKey)}
+						data-testid={'outline-mode-' + mode.id}
+						aria-pressed={outlineTool.mode === mode.id}
+						disabled={(mode.id === 'trace' || mode.id === 'mask' || mode.id === 'structures') && !source}
+						onclick={() => actions.setMode(mode.id)}
+						title={!source && (mode.id === 'trace' || mode.id === 'mask' || mode.id === 'structures')
+							? $_('trace.required')
+							: $_(mode.labelKey)}
 					>
 						<i class="fas {mode.icon} text-sm"></i>
 						<span class="text-[9px] font-medium leading-tight text-center max-w-full break-words"
@@ -54,7 +71,7 @@
 			</div>
 		</div>
 
-		{#if selectedOutlineStyle === 'rock'}
+		{#if !outlineTool.photoMode && selectedOutlineStyle === 'rock'}
 			<div class="flex flex-col gap-2">
 				<p class="text-xs font-medium text-warm-gray-600">{$_('ui.rock_presets')}</p>
 				<div class="grid grid-cols-4 gap-1">
@@ -94,110 +111,119 @@
 			</select>
 		</div>
 
-		<div class="flex flex-col gap-2">
-			<p class="text-xs font-medium text-warm-gray-600">{$_('ui.fill_color')}</p>
-			<div class="grid grid-cols-5 gap-1">
-				{#each OUTLINE_FILL_COLORS as color}
-					<button
-						type="button"
-						class="relative h-6 w-6 overflow-hidden rounded-sm transition-none {outlineTool.fillColor ===
-						color.value
-							? 'shadow-[inset_0_0_0_2px_var(--color-creator-blue)]'
-							: ''}"
-						style={fillSwatchStyle(color)}
-							onclick={() => actions.setFill(color.value, color.opacity ?? undefined)}
-						title={$_(color.labelKey)}
-						aria-label={$_(color.labelKey)}
-					>
-						{#if color.value == null}<span
-								class="absolute left-1/2 top-0 h-full w-0.5 -rotate-45 bg-red-500"
-							></span>{/if}
-					</button>
-				{/each}
-			</div>
-		</div>
-
-		<PathDrawingOptions
-			snapToGrid={outlineTool.snapToGrid}
-			gridSize={outlineTool.gridSize}
-			curveEnabled={outlineTool.curveEnabled}
-			curveTension={outlineTool.curveTension}
-			onToggleSnapToGrid={actions.toggleSnapToGrid}
-			onGridSizeChange={actions.setGridSize}
-			onCurveEnabledChange={actions.setCurveEnabled}
-			onCurveTensionChange={actions.setCurveTension}
-		/>
-
-		{#if outlineTool.mode === 'freehand'}
-			<label class="flex items-center gap-2 text-xs font-medium text-warm-gray-600">
-				<span class="w-20">{$_('ui.smoothing')}</span>
-				<input
-					type="range"
-					min="0"
-					max="8"
-					step="0.5"
-					value={outlineTool.freehandSmoothingPx}
-					oninput={(event) => actions.setFreehandSmoothing(event.currentTarget.value)}
-					class="min-w-0 flex-1"
-				/>
-				<span class="w-8 text-right">{outlineTool.freehandSmoothingPx}px</span>
-			</label>
-		{:else if outlineTool.mode === 'brush'}
+		{#if outlineTool.mode !== 'trace' && outlineTool.mode !== 'structures'}
 			<div class="flex flex-col gap-2">
-				<label class="flex items-center gap-2 text-xs font-medium text-warm-gray-600">
-					<span class="w-20">{$_('ui.brush_size')}</span>
-					<input
-						type="range"
-						min="8"
-						max="120"
-						step="2"
-						value={outlineTool.brushSizePx}
-						oninput={(event) => actions.setBrushSize(event.currentTarget.value)}
-						class="min-w-0 flex-1"
-					/>
-					<span class="w-10 text-right">{outlineTool.brushSizePx}px</span>
-				</label>
-				<label class="flex items-center gap-2 text-xs font-medium text-warm-gray-600">
-					<input
-						type="checkbox"
-						checked={outlineTool.followPhotoEdges}
-						onchange={(event) => actions.setFollowPhotoEdges(event.currentTarget.checked)}
-						class="h-4 w-4 rounded-sm border-black/20 text-creator-blue focus:ring-creator-blue"
-					/>
-					<span>{$_('ui.follow_photo_edges')}</span>
-				</label>
-				<p class="text-micro-data text-warm-gray-500">{$_('ui.brush_outline_hint')}</p>
-				{#if outlineTool.followPhotoEdges}<p class="text-micro-data text-warm-gray-500">
-						{$_('ui.follow_photo_edges_hint')}
-					</p>{/if}
+				<p class="text-xs font-medium text-warm-gray-600">{$_('ui.fill_color')}</p>
+				<div class="grid grid-cols-5 gap-1">
+					{#each OUTLINE_FILL_COLORS as color}
+						<button
+							type="button"
+							class="relative h-6 w-6 overflow-hidden rounded-sm transition-none {outlineTool.fillColor ===
+							color.value
+								? 'shadow-[inset_0_0_0_2px_var(--color-creator-blue)]'
+								: ''}"
+							style={fillSwatchStyle(color)}
+							onclick={() => actions.setFill(color.value, color.opacity ?? undefined)}
+							title={$_(color.labelKey)}
+							aria-label={$_(color.labelKey)}
+						>
+							{#if color.value == null}<span
+									class="absolute left-1/2 top-0 h-full w-0.5 -rotate-45 bg-red-500"
+								></span>{/if}
+						</button>
+					{/each}
+				</div>
 			</div>
 		{/if}
+		{#if outlineTool.photoMode}
+			{#if typeof source === 'string' && source}
+				{#key source}
+					{#key outlineTool.state.topo.backgroundFit}
+						{#if outlineTool.mode === 'trace'}
+							<PhotoTrace tool={outlineTool} {source} />
+						{:else if outlineTool.mode === 'structures'}
+							<PhotoStructures tool={outlineTool} {source} />
+						{:else}
+							<PhotoOutline tool={outlineTool} {source} />
+						{/if}
+					{/key}
+				{/key}
+			{:else}
+				<p class="text-xs">{$_('trace.required')}</p>
+			{/if}
+		{:else}
+			<PathDrawingOptions
+				snapToGrid={outlineTool.snapToGrid}
+				gridSize={outlineTool.gridSize}
+				curveEnabled={outlineTool.curveEnabled}
+				curveTension={outlineTool.curveTension}
+				onToggleSnapToGrid={actions.toggleSnapToGrid}
+				onGridSizeChange={actions.setGridSize}
+				onCurveEnabledChange={actions.setCurveEnabled}
+				onCurveTensionChange={actions.setCurveTension}
+			/>
 
-		<div class="hidden flex-col gap-2 border-t border-black/10 pt-2 md:flex">
-			<div class="flex items-center gap-1.5 text-micro-data">
-				<span>{$_('ui.set_vertex')}</span><kbd
-					class="px-1.5 py-0.5 bg-black/5 border border-black/15 rounded-sm text-[9px] font-mono text-near-black font-bold shadow-sm"
-					>{$_('ui.click')}</kbd
-				>
-			</div>
-			<div class="flex items-center gap-1.5 text-micro-data">
-				<span>{$_('ui.close_shape')}</span><kbd
-					class="px-1.5 py-0.5 bg-black/5 border border-black/15 rounded-sm text-[9px] font-mono text-near-black font-bold shadow-sm"
-					>C</kbd
-				>
-			</div>
-			<div class="flex items-center gap-1.5 text-micro-data">
-				<span>{$_('ui.undo_vertex')}</span><kbd
-					class="px-1.5 py-0.5 bg-black/5 border border-black/15 rounded-sm text-[9px] font-mono text-near-black font-bold shadow-sm"
-					>Backspace</kbd
-				>
-			</div>
-			<div class="flex items-center gap-1.5 text-micro-data">
-				<span>{$_('ui.finalize')}</span><kbd
-					class="px-1.5 py-0.5 bg-black/5 border border-black/15 rounded-sm text-[9px] font-mono text-near-black font-bold shadow-sm"
-					>Enter / N</kbd
-				>
-			</div>
-		</div>
+			{#if outlineTool.mode === 'freehand'}
+				<label class="flex items-center gap-2 text-xs font-medium text-warm-gray-600">
+					<span class="w-20">{$_('ui.smoothing')}</span>
+					<input
+						type="range"
+						min="0"
+						max="8"
+						step="0.5"
+						value={outlineTool.freehandSmoothingPx}
+						oninput={(event) => actions.setFreehandSmoothing(event.currentTarget.value)}
+						class="min-w-0 flex-1"
+					/>
+					<span class="w-8 text-right">{outlineTool.freehandSmoothingPx}px</span>
+				</label>
+			{:else if outlineTool.mode === 'brush'}
+				<div class="flex flex-col gap-2">
+					<label class="flex items-center gap-2 text-xs font-medium text-warm-gray-600">
+						<span class="w-20">{$_('ui.brush_size')}</span>
+						<input
+							type="range"
+							min="8"
+							max="120"
+							step="2"
+							value={outlineTool.brushSizePx}
+							oninput={(event) => actions.setBrushSize(event.currentTarget.value)}
+							class="min-w-0 flex-1"
+						/>
+						<span class="w-10 text-right">{outlineTool.brushSizePx}px</span>
+					</label>
+					<p class="text-micro-data text-warm-gray-500">{$_('ui.brush_outline_hint')}</p>
+				</div>
+			{/if}
+
+			{#if outlineTool.mode === 'polyline'}
+				<div class="hidden flex-col gap-2 border-t border-black/10 pt-2 md:flex">
+					<div class="flex items-center gap-1.5 text-micro-data">
+						<span>{$_('ui.set_vertex')}</span><kbd
+							class="px-1.5 py-0.5 bg-black/5 border border-black/15 rounded-sm text-[9px] font-mono text-near-black font-bold shadow-sm"
+							>{$_('ui.click')}</kbd
+						>
+					</div>
+					<div class="flex items-center gap-1.5 text-micro-data">
+						<span>{$_('ui.close_shape')}</span><kbd
+							class="px-1.5 py-0.5 bg-black/5 border border-black/15 rounded-sm text-[9px] font-mono text-near-black font-bold shadow-sm"
+							>C</kbd
+						>
+					</div>
+					<div class="flex items-center gap-1.5 text-micro-data">
+						<span>{$_('ui.undo_vertex')}</span><kbd
+							class="px-1.5 py-0.5 bg-black/5 border border-black/15 rounded-sm text-[9px] font-mono text-near-black font-bold shadow-sm"
+							>Backspace</kbd
+						>
+					</div>
+					<div class="flex items-center gap-1.5 text-micro-data">
+						<span>{$_('ui.finalize')}</span><kbd
+							class="px-1.5 py-0.5 bg-black/5 border border-black/15 rounded-sm text-[9px] font-mono text-near-black font-bold shadow-sm"
+							>Enter / N</kbd
+						>
+					</div>
+				</div>
+			{/if}
+		{/if}
 	</ToolOptions>
 {/if}

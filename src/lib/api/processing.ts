@@ -156,3 +156,113 @@ export const downloadResultFile = async (id: string, path: string) =>
 	(
 		await request(`${idPath('processing', id)}/results/files?path=${encodeURIComponent(path)}`)
 	).blob();
+
+export type PhotoResult = {
+	width: number;
+	height: number;
+	detections: {
+		bbox: [number, number, number, number];
+		class: 'bolt' | 'anchor' | 'belay';
+		confidence: number;
+	}[];
+};
+
+type PhotoJob<T> = Pick<ProcessingRun, 'id' | 'status' | 'progress'> & { result?: T };
+
+function waitForPhoto(signal: AbortSignal) {
+	return new Promise<void>((resolve, reject) => {
+		const timer = setTimeout(() => {
+			signal.removeEventListener('abort', cancel);
+			resolve();
+		}, 1000);
+		function cancel() {
+			clearTimeout(timer);
+			reject(signal.reason);
+		}
+		signal.addEventListener('abort', cancel, { once: true });
+	});
+}
+
+export function detectPhoto(
+	source: string | Blob,
+	options: { confidence: number; iou: number; multiScale: boolean },
+	signal: AbortSignal,
+	onProgress: (job: PhotoJob<PhotoResult>) => void
+): Promise<PhotoResult> {
+	const params = new URLSearchParams({
+		confidence: String(options.confidence),
+		iou: String(options.iou),
+		multiScale: String(options.multiScale)
+	});
+	return processPhoto(source, params, signal, onProgress);
+}
+
+export function segmentPhoto(
+	source: string,
+	points: [number, number, number][],
+	signal: AbortSignal
+) {
+	return processPhoto<{ width: number; height: number; outline: [number, number][] }>(
+		source,
+		new URLSearchParams({ points: JSON.stringify(points) }),
+		signal
+	);
+}
+
+export type PhotoStructureGuide = { width: number; height: number; data: string };
+export type PhotoStructuresResult = {
+	width: number;
+	height: number;
+	lines: [number, number][][];
+	guide?: PhotoStructureGuide;
+};
+
+export function detectPhotoStructures(
+	source: string | Blob,
+	signal: AbortSignal,
+	onProgress?: (job: PhotoJob<PhotoStructuresResult>) => void
+): Promise<PhotoStructuresResult> {
+	return processPhoto<PhotoStructuresResult>(
+		source,
+		new URLSearchParams({ mode: 'structures' }),
+		signal,
+		onProgress
+	);
+}
+
+async function processPhoto<T>(
+	source: string | Blob,
+	params: URLSearchParams,
+	signal: AbortSignal,
+	onProgress?: (job: PhotoJob<T>) => void
+): Promise<T> {
+	let body: Blob;
+	if (typeof source === 'string') {
+		const image = await fetch(source, { signal });
+		if (!image.ok) throw new Error('Photo could not be loaded');
+		body = await image.blob();
+	} else body = source;
+	if (!['image/jpeg', 'image/webp', 'image/png'].includes(body.type))
+		throw new Error('Unsupported photo type');
+	const base = '/processing/photos';
+	const created = await json<PhotoJob<T>>(`${base}?${params}`, { method: 'POST', body, signal });
+	const path = `${base}/${encodeURIComponent(created.id)}`;
+	let job = created;
+	try {
+		while (job.status === 'queued' || job.status === 'processing') {
+			onProgress?.(job);
+			signal.throwIfAborted();
+			await waitForPhoto(signal);
+			job = await json<PhotoJob<T>>(path, { signal });
+		}
+		if (job.status !== 'completed' || !job.result) throw new Error('Photo processing failed');
+		return job.result;
+	} finally {
+		// Interrupt running work on cancellation, teardown or polling failure.
+		if (job.status === 'queued' || job.status === 'processing') {
+			void request(path + '/cancel', { method: 'POST', keepalive: true }).catch(() => {});
+		} else {
+			void request(path, { method: 'DELETE', keepalive: true }).catch(() => {});
+		}
+	}
+}

@@ -2,6 +2,8 @@
 	import { _ } from 'svelte-i18n';
 	import { Vector3 } from 'three';
 	import { suggestBoltChains } from '$lib/assets/js/bolt-chains.ts';
+	import { findBoltChainFilters } from '$lib/assets/js/bolt-chain-filters.ts';
+	import { getClusteringParams } from '$lib/assets/js/clustering.ts';
 	import { getModelMatrix } from '$lib/assets/js/model-view.ts';
 	import type { Point3, TopoCluster } from '$lib/state/clustering-types.ts';
 	import type { createTopo2DEditorState } from '$lib/state/topo-2d-editor-state.svelte.ts';
@@ -17,19 +19,49 @@
 
 	let open = $state(false);
 	let selected = $state.raw<TopoCluster[] | null>(null);
-	let proposals = $derived.by(() => {
-		if (!open) return [];
+
+	function findChains(local: TopoCluster[]) {
 		// Find the vertical in the displayed model, but keep all edits in model coordinates.
 		const matrix = getModelMatrix(editor.ui);
-		const local = editor.clustering.clusters;
 		const byId = new Map(local.map((c) => [c.id, c]));
 		const world = local.map((c) => ({
 			...c,
 			anchor: new Vector3(...c.anchor).applyMatrix4(matrix).toArray() as Point3
 		}));
 		return suggestBoltChains(world, 1).map((chain) => chain.map((c) => byId.get(c.id)!));
-	});
+	}
+
+	let proposals = $derived(open ? findChains(editor.clustering.clusters) : []);
 	let available = $derived(proposals.filter((chain) => !hasBoltChain(editor.topo, chain)));
+
+	type Filters = ReturnType<typeof getClusteringParams>;
+	let filters = $derived(getClusteringParams(editor.clustering));
+	let previous = $state.raw<Filters | null>(null);
+	let failedFor = $state.raw<TopoCluster[][] | null>(null);
+	let hasAnchor = $derived(
+		editor.clustering.rawHits.some((h) => h.class === 'anchor' || h.class === 'belay')
+	);
+
+	function setFilters(params: Filters) {
+		selected = null;
+		// The same cluster ID can point to a different bolt after the filters change.
+		Object.assign(editor.clustering, params, { selectedClusterId: null, lockedClusterId: null });
+	}
+
+	function tryFilters() {
+		const next = findBoltChainFilters(
+			$state.snapshot(editor.clustering.rawHits),
+			filters,
+			(clusters) => findChains(clusters).filter((chain) => !hasBoltChain(editor.topo, chain))
+		);
+		if (!next) {
+			failedFor = proposals;
+			return;
+		}
+		previous ??= filters;
+		setFilters(next);
+	}
+
 	// Reclustering reuses cluster IDs. Never apply a replacement chain without a new preview.
 	let preview = $derived(selected && available.includes(selected) ? selected : null);
 	$effect(() => {
@@ -51,9 +83,33 @@
 		<i class="fa-solid {open ? 'fa-chevron-up' : 'fa-chevron-down'}" aria-hidden="true"></i>
 	</button>
 	{#if open}
-		<p class="my-2 text-xs text-warm-gray-500">
-			{$_(available.length ? 'ui.chain_review' : 'ui.chain_empty')}
+		<p class="my-2 text-xs text-warm-gray-500" aria-live="polite">
+			{#if available.length}
+				{$_('ui.chain_review')}
+			{:else if proposals.length}
+				{$_('ui.chain_added')}
+			{:else if !hasAnchor}
+				{$_('ui.chain_no_anchor')}
+			{:else if failedFor === proposals}
+				{$_('ui.chain_filter_failed')}
+			{:else}
+				{$_('ui.chain_empty')}
+			{/if}
 		</p>
+		{#if previous}
+			<button
+				class="mb-2 w-full rounded-sm border border-black/10 py-2 text-sm text-creator-blue hover:bg-black/5"
+				onclick={() => {
+					if (previous) setFilters(previous);
+					previous = null;
+				}}>{$_('ui.chain_restore')}</button
+			>
+		{:else if !proposals.length && hasAnchor && failedFor !== proposals}
+			<button
+				class="w-full rounded-sm border border-black/10 py-2 text-sm text-creator-blue hover:bg-black/5"
+				onclick={tryFilters}>{$_('ui.chain_adapt')}</button
+			>
+		{/if}
 		<div class="max-h-36 overflow-y-auto">
 			{#each available as chain, index}
 				<button

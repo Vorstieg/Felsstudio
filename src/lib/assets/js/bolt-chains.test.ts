@@ -25,6 +25,22 @@ describe('suggestBoltChains', () => {
 		expect(chains[0][0]).toBe(a[0]);
 	});
 
+	it.each([0.001, 1, 1000])('follows direction through a crossing at scale %s', (scale) => {
+		const route = (side: number) =>
+			[-2, -1, 0.3, 1, 2].map((x, i) =>
+				point(2 * i * scale, x * side * scale, i === 4 ? 'anchor' : 'bolt')
+			);
+		const a = route(1);
+		const b = route(-1);
+		expect(suggestBoltChains([...a, ...b], 1)).toEqual([a, b]);
+		expect(suggestBoltChains([...b, ...a].reverse(), 1)).toEqual([a, b]);
+	});
+
+	it('keeps bends in a single route when a direct shortcut is nearby', () => {
+		const chain = [point(0), point(2, 1.5), point(4, 2.5), point(6, 1), point(10, 2, 'anchor')];
+		expect(suggestBoltChains(chain, 1)).toEqual([chain]);
+	});
+
 	it.each([0.001, 1000])('handles Z-up coordinates at scale %s', (scale) => {
 		const chain = [point(0), point(0, 0, 'bolt', scale), point(0, 0, 'anchor', 2 * scale)];
 		expect(suggestBoltChains(chain, 2)).toEqual([chain]);

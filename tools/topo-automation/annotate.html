@@ -1,0 +1,803 @@
+<!doctype html>
+<html lang="en">
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width,initial-scale=1" />
+	<meta
+		http-equiv="Content-Security-Policy"
+		content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:"
+	/>
+	<title>Felsstudio · Photo annotation</title>
+	<style>
+		* {
+			box-sizing: border-box;
+		}
+		body {
+			margin: 0;
+			font:
+				14px/1.45 Inter,
+				system-ui,
+				sans-serif;
+			background: #f6f5f4;
+			color: #171716;
+		}
+		header,
+		aside,
+		.work {
+			background: white;
+			border: 1px solid #0002;
+			padding: 14px;
+		}
+		header,
+		.row {
+			display: flex;
+			align-items: center;
+			gap: 6px;
+			flex-wrap: wrap;
+		}
+		header {
+			padding: 10px 18px;
+		}
+		header b {
+			font-size: 18px;
+			letter-spacing: -0.7px;
+			margin-right: 8px;
+		}
+		header b:before {
+			content: '';
+			display: inline-block;
+			background: #2a9d99;
+			width: 11px;
+			height: 11px;
+			transform: rotate(45deg);
+			margin-right: 9px;
+		}
+		main {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) 316px;
+			gap: 12px;
+			padding: 12px;
+			max-width: 1800px;
+			margin: auto;
+		}
+		button,
+		select {
+			border: 0;
+			border-radius: 2px;
+			background: #f6f5f4;
+			padding: 10px 12px;
+			font:
+				600 13px Inter,
+				system-ui,
+				sans-serif;
+			cursor: pointer;
+			color: inherit;
+			max-width: 100%;
+		}
+		button:disabled {
+			color: #8e8984;
+			cursor: default;
+		}
+		button:hover:enabled,
+		select:hover {
+			box-shadow: inset 0 0 0 1px #0075de;
+		}
+		button[aria-pressed='true'],
+		.primary:enabled {
+			background: #0075de;
+			color: white;
+		}
+		button:focus-visible,
+		select:focus-visible {
+			outline: 2px solid #0075de;
+		}
+		input {
+			accent-color: #0075de;
+		}
+		.grow {
+			flex: 1;
+		}
+		h2 {
+			font-size: 17px;
+			letter-spacing: -0.35px;
+			margin: 0 0 8px;
+		}
+		p,
+		small {
+			color: #615d59;
+			margin: 8px 0;
+		}
+		small {
+			font-size: 12px;
+		}
+		aside,
+		.work {
+			min-width: 0;
+			align-self: start;
+			border-radius: 2px;
+		}
+		hr {
+			border: none;
+			border-top: 1px solid #0002;
+			margin: 16px 0;
+		}
+		#frame {
+			position: relative;
+			display: grid;
+			place-items: center;
+			background: #262423;
+			margin: 10px 0;
+			overflow: hidden;
+			height: clamp(350px, calc(100vh - 238px), 960px);
+		}
+		canvas {
+			display: block;
+			cursor: crosshair;
+			touch-action: none;
+		}
+		#overview {
+			width: 100%;
+			height: auto;
+			cursor: pointer;
+			background: #eee;
+		}
+		#photo {
+			width: 100%;
+			font-size: 12px;
+			padding: 9px 5px;
+		}
+		#progress,
+		#message {
+			font-size: 12px;
+			color: #116a66;
+			font-weight: 600;
+		}
+		#message {
+			margin: 0 auto;
+		}
+		#mode {
+			color: #615d59;
+			font-size: 12px;
+		}
+		#complete {
+			display: flex;
+			gap: 6px;
+			align-items: start;
+			margin: 12px 0;
+		}
+		#detail {
+			flex: 1;
+			min-width: 130px;
+		}
+		#lang {
+			padding: 8px;
+		}
+		@media (max-width: 880px) {
+			main {
+				grid-template-columns: 1fr;
+				padding: 6px;
+			}
+			.work,
+			aside {
+				padding: 9px;
+			}
+			#frame {
+				height: 54vh;
+			}
+			#overview {
+				max-height: 230px;
+				width: auto;
+				max-width: 100%;
+			}
+			header {
+				padding: 8px;
+			}
+			button {
+				padding: 10px;
+			}
+			#message {
+				order: 5;
+				width: 100%;
+			}
+		}
+	</style>
+	<header>
+		<b>Felsstudio</b><span id="heading"></span><span id="message" role="status"></span>
+		<button id="resume"></button><input id="upload" type="file" accept=".json" hidden />
+		<button id="save"></button><button class="primary" id="export" disabled></button>
+		<select aria-label="Language" id="lang">
+			<option value="en">EN</option>
+			<option value="de">DE</option>
+		</select>
+	</header>
+	<main>
+		<div class="work">
+			<div class="row">
+				<button id="bolt"></button><button id="anchor"></button><button id="pan"></button
+				><button id="undo"></button><button id="remove"></button><span class="grow"></span
+				><button id="minus" aria-label="−">−</button><button id="fit"></button
+				><button id="plus" aria-label="+">+</button>
+			</div>
+			<div id="frame"><canvas id="wall"></canvas></div>
+			<div class="row">
+				<span id="detail"></span><button id="change"></button><button id="use"></button>
+			</div>
+			<p id="help"></p>
+		</div>
+		<aside>
+			<h2 id="original"></h2>
+			<select id="photo"></select>
+			<p id="mode"></p>
+			<canvas id="overview" width="560" height="320"></canvas>
+			<div class="row">
+				<button id="back">←</button><span id="progress" class="grow"></span
+				><button id="next">→</button>
+			</div>
+			<button id="checked" class="primary" style="width: 100%"></button>
+			<p id="step"></p>
+			<hr />
+			<label><input id="refs" type="checkbox" /> <span id="refLabel"></span></label>
+			<p id="refHelp"></p>
+			<hr />
+			<b id="count"></b>
+			<label id="complete"
+				><input type="checkbox" id="confirm" disabled /><span id="attest"></span
+			></label>
+			<small id="privacy"></small>
+		</aside>
+	</main>
+	<script>
+		const photos = /* PHOTOS */ [];
+		const $ = (id) => document.getElementById(id);
+		let lang = navigator.language.startsWith('de') ? 'de' : 'en';
+		$('lang').value = lang;
+		const t = (en, de) => (lang === 'en' ? en : de);
+		function translate() {
+			document.documentElement.lang = lang;
+			const strings = {
+				heading: t('Photo annotation', 'Fotobeschriftung'),
+				resume: t('Resume', 'Fortsetzen'),
+				save: t('Save progress', 'Fortschritt speichern'),
+				export: t('Export verified labels', 'Geprüfte Markierungen exportieren'),
+				bolt: t('Bolt', 'Haken'),
+				anchor: t('Anchor', 'Stand'),
+				pan: t('Pan', 'Verschieben'),
+				undo: t('Undo', 'Rückgängig'),
+				remove: t('Delete', 'Löschen'),
+				fit: t('Fit', 'Einpassen'),
+				change: t('Change type', 'Typ ändern'),
+				use: t('Confirm box', 'Rahmen bestätigen'),
+				help: t(
+					'Drag a tight box around each visible bolt or anchor. Click a box to select it. Drag its corners to resize or its center to move. Zoom with the wheel.',
+					'Ziehe einen engen Rahmen um jeden sichtbaren Haken oder Stand. Anklicken zum Auswählen. Ziehe an einer Ecke zum Skalieren oder in der Mitte zum Verschieben. Zoome mit dem Mausrad.'
+				),
+				original: t('Original photograph', 'Originalfoto'),
+				step: t(
+					'Inspect the whole section, including empty areas. Skip unclear sections with → and return via the map. Teal marks checked sections.',
+					'Prüfe den ganzen Ausschnitt, auch leere Bereiche. Überspringe unklare Stellen mit → und kehre über die Übersicht zurück. Türkis markiert geprüfte Bereiche.'
+				),
+				refLabel: t('Show earlier reviews', 'Frühere Bewertungen anzeigen'),
+				refHelp: t(
+					'Dashed boxes are references only. Select one to confirm it or draw a better box. Draw uncertain objects yourself only if identifiable.',
+					'Gestrichelte Rahmen dienen zur Orientierung. Wähle einen zum Bestätigen oder zeichne einen besseren. Markiere unsichere Objekte nur, wenn sie erkennbar sind.'
+				),
+				attest: t(
+					'I checked the entire photo and all visible hardware is labeled correctly.',
+					'Ich habe das ganze Foto geprüft und alle sichtbaren Fixpunkte korrekt markiert.'
+				),
+				privacy: t(
+					'Offline evaluation only. Progress files contain no photos. Save before closing. Export includes only fully checked photos.',
+					'Nur lokale Auswertung. Fortschrittsdateien enthalten keine Fotos. Vor dem Schließen speichern. Exportiert werden nur vollständig geprüfte Fotos.'
+				)
+			};
+			for (const [id, value] of Object.entries(strings)) $(id).textContent = value;
+			$('photo').ariaLabel = strings.original;
+			$('back').ariaLabel = t('Previous section', 'Voriger Ausschnitt');
+			$('next').ariaLabel = t('Next section', 'Nächster Ausschnitt');
+		}
+		const wall = $('wall'),
+			map = $('overview'),
+			ctx = wall.getContext('2d');
+		const types = ['bolt', 'anchor'];
+		const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+		const columns = (p) => Math.ceil(p.size[0] / 960),
+			rows = (p) => Math.ceil(p.size[1] / 720);
+		const total = (p) => columns(p) * rows(p);
+		const fresh = (p) => ({
+			sha256: p.sha256,
+			labels: [],
+			checked: Array(total(p)).fill(false),
+			verifiedComplete: false,
+			section: 0
+		});
+		let states = photos.map(fresh),
+			index = 0,
+			image = null,
+			tool = 'bolt',
+			selected = null,
+			drag = null,
+			historyStack = [],
+			zoom = 1,
+			cx,
+			cy,
+			scale,
+			ox,
+			oy,
+			dirty = false;
+		const photo = () => photos[index],
+			state = () => states[index];
+		function region(k) {
+			const p = photo(),
+				w = p.size[0] / columns(p),
+				h = p.size[1] / rows(p);
+			return [(k % columns(p)) * w, Math.floor(k / columns(p)) * h, w, h];
+		}
+		function moveTo(k) {
+			drag = null;
+			selected = null;
+			state().section = k;
+			zoom = 1;
+			const [x, y, w, h] = region(k);
+			cx = x + w / 2;
+			cy = y + h / 2;
+			render();
+		}
+		function load(i) {
+			index = i;
+			historyStack = [];
+			drag = selected = image = null;
+			$('photo').value = i;
+			const src = new Image(),
+				p = photo();
+			src.onload = () => {
+				if (photo() !== p) return;
+				if (src.naturalWidth !== p.size[0] || src.naturalHeight !== p.size[1]) {
+					message(t('Image dimensions do not match', 'Bildgröße stimmt nicht überein'));
+					return;
+				}
+				image = src;
+				map.height = Math.round((map.width * p.size[1]) / p.size[0]);
+				render();
+			};
+			src.onerror = () => message(t('Cannot open image', 'Foto nicht lesbar'));
+			moveTo(state().section);
+			src.src = p.src;
+		}
+		function message(s) {
+			$('message').textContent = s;
+		}
+		function update() {
+			const s = state(),
+				p = photo(),
+				k = s.section,
+				n = s.checked.filter(Boolean).length;
+			for (const id of [...types, 'pan']) $(id).setAttribute('aria-pressed', id === tool);
+			$('undo').disabled = !historyStack.length;
+			const isLabel = s.labels.includes(selected),
+				hint = p.hints.includes(selected);
+			$('remove').disabled = !isLabel;
+			$('change').hidden = !isLabel;
+			$('use').hidden = !hint || !types.includes(selected?.class);
+			$('detail').textContent = selected
+				? (hint ? t('Reference · ', 'Hinweis · ') : '') +
+					(types.includes(selected.class)
+						? $(selected.class).textContent
+						: t('Uncertain', 'Unsicher')) +
+					' · ' +
+					selected.bbox.map(Math.round).join(', ')
+				: t('Select a box to edit it.', 'Wähle einen Rahmen zum Bearbeiten.');
+			$('progress').textContent =
+				t('Section ', 'Ausschnitt ') + (k + 1) + ' / ' + total(p) + ' · ' + n + ' ✓';
+			$('checked').textContent = s.checked[k]
+				? t('Reopen section', 'Erneut prüfen')
+				: t('Checked · continue', 'Geprüft · weiter');
+			$('checked').disabled = !image;
+			$('confirm').disabled = !image || n !== total(p);
+			$('confirm').checked = s.verifiedComplete;
+			$('count').textContent = types
+				.map(
+					(c) =>
+						s.labels.filter((l) => l.class === c).length +
+						' ' +
+						(c === 'bolt' ? t('bolts', 'Haken') : t('anchors', 'Stände'))
+				)
+				.join(' · ');
+			$('mode').textContent =
+				p.size.join(' × ') +
+				' px · ' +
+				(index + 1) +
+				' / ' +
+				photos.length +
+				' · ' +
+				states.filter((s) => s.verifiedComplete).length +
+				' ' +
+				t('verified', 'geprüft');
+			$('export').disabled = !states.some((s) => s.verifiedComplete);
+			$('refs').disabled = !p.hints.length;
+			for (let i = 0; i < photos.length; i++)
+				$('photo').options[i].text = (states[i].verifiedComplete ? '✓ ' : '') + photos[i].image;
+		}
+		function render() {
+			update();
+			const s = state(),
+				p = photo(),
+				[w, h] = p.size,
+				[, , tw, th] = region(s.section);
+			const W = $('frame').clientWidth,
+				H = $('frame').clientHeight;
+			const fit = Math.min(W / (tw * 1.12), H / (th * 1.12));
+			scale = zoom * fit;
+			const cw = Math.min(W, Math.round(w * scale)),
+				ch = Math.min(H, Math.round(h * scale));
+			ox = clamp(cx * scale - cw / 2, 0, Math.max(0, w * scale - cw));
+			oy = clamp(cy * scale - ch / 2, 0, Math.max(0, h * scale - ch));
+			cx = (ox + cw / 2) / scale;
+			cy = (oy + ch / 2) / scale;
+			const ratio = window.devicePixelRatio || 1;
+			wall.width = Math.round(cw * ratio);
+			wall.height = Math.round(ch * ratio);
+			wall.style.width = cw + 'px';
+			wall.style.height = ch + 'px';
+			const mini = map.getContext('2d');
+			mini.clearRect(0, 0, map.width, map.height);
+			if (!image) return;
+			ctx.scale(ratio, ratio);
+			ctx.drawImage(image, -ox, -oy, w * scale, h * scale);
+			mini.drawImage(image, 0, 0, map.width, map.height);
+			const mx = map.width / w,
+				my = map.height / h;
+			s.checked.forEach((v, k) => {
+				const [x, y, a, b] = region(k);
+				if (v) {
+					mini.fillStyle = '#2a9d99ab';
+					mini.fillRect(x * mx, y * my, a * mx, b * my);
+				}
+				mini.lineWidth = 1;
+				mini.strokeStyle = '#ffffff99';
+				mini.strokeRect(x * mx, y * my, a * mx, b * my);
+			});
+			const [x, y, a, b] = region(s.section);
+			if (
+				x * scale < ox - 1 ||
+				y * scale < oy - 1 ||
+				(x + a) * scale > ox + cw + 1 ||
+				(y + b) * scale > oy + ch + 1
+			) {
+				$('checked').disabled = true;
+				$('checked').textContent = t('Fit section before checking', 'Zuerst Ausschnitt einpassen');
+			}
+			for (const [c, l] of [
+				['white', 7],
+				['#0075de', 4]
+			]) {
+				mini.strokeStyle = c;
+				mini.lineWidth = l;
+				mini.strokeRect(x * mx + 3, y * my + 3, a * mx - 6, b * my - 6);
+			}
+			ctx.strokeStyle = '#ffffffaa';
+			ctx.lineWidth = 1;
+			ctx.strokeRect(x * scale - ox, y * scale - oy, a * scale, b * scale);
+			function draw(label, dashed) {
+				const [x, y, r, b] = label.bbox,
+					active = label === selected;
+				const left = x * scale - ox,
+					top = y * scale - oy,
+					width = (r - x) * scale,
+					height = (b - y) * scale;
+				const color = active
+					? '#ffcd45'
+					: label.class === 'anchor'
+						? '#2a9d99'
+						: label.class === 'bolt'
+							? '#0075de'
+							: '#fff';
+				ctx.setLineDash(dashed ? [6, 4] : []);
+				for (const [c, l] of [
+					['#0009', 4],
+					[color, 2]
+				]) {
+					ctx.strokeStyle = c;
+					ctx.lineWidth = l;
+					ctx.strokeRect(left, top, width, height);
+				}
+				ctx.setLineDash([]);
+				if (active && !dashed) {
+					ctx.fillStyle = color;
+					for (const dx of [0, width])
+						for (const dy of [0, height]) ctx.fillRect(left + dx - 4, top + dy - 4, 8, 8);
+				}
+			}
+			if ($('refs').checked) for (const h of p.hints) draw(h, true);
+			for (const l of s.labels) draw(l, false);
+			if (drag?.draft) draw(drag.draft, false);
+			wall.style.cursor = tool === 'pan' ? 'grab' : 'crosshair';
+		}
+		function valid(l, p) {
+			if (
+				!types.includes(l.class) ||
+				!Array.isArray(l.bbox) ||
+				l.bbox.length !== 4 ||
+				!l.bbox.every(Number.isInteger)
+			)
+				return false;
+			const [x, y, r, b] = l.bbox;
+			return x >= 0 && y >= 0 && x < r && y < b && r <= p.size[0] && b <= p.size[1];
+		}
+		function edit(old, next) {
+			const s = state();
+			if (
+				next &&
+				(!valid(next, photo()) ||
+					s.labels.some((l) => l !== old && String(l.bbox) === String(next.bbox)))
+			)
+				return;
+			historyStack.push(structuredClone(s));
+			if (old) s.labels.splice(s.labels.indexOf(old), 1);
+			if (next) s.labels.push(next);
+			s.checked.forEach((v, k) => {
+				const [x, y, w, h] = region(k);
+				if (
+					[old, next].some(
+						(l) => l && l.bbox[0] < x + w && l.bbox[2] > x && l.bbox[1] < y + h && l.bbox[3] > y
+					)
+				)
+					s.checked[k] = false;
+			});
+			s.verifiedComplete = false;
+			dirty = true;
+			selected = next;
+			render();
+		}
+		$('undo').onclick = () => {
+			const prev = historyStack.pop();
+			state().labels = prev.labels;
+			state().checked = prev.checked;
+			state().verifiedComplete = false;
+			selected = null;
+			dirty = true;
+			render();
+		};
+		$('change').onclick = () =>
+			edit(selected, {
+				class: selected.class === 'bolt' ? 'anchor' : 'bolt',
+				bbox: selected.bbox
+			});
+		$('remove').onclick = () => edit(selected, null);
+		$('use').onclick = () =>
+			edit(null, {
+				class: selected.class,
+				bbox: selected.bbox.map(Math.round)
+			});
+		$('refs').onchange = () => {
+			selected = null;
+			render();
+		};
+		for (const id of [...types, 'pan'])
+			$(id).onclick = () => {
+				tool = id;
+				selected = null;
+				render();
+			};
+		function point(e) {
+			const rect = wall.getBoundingClientRect();
+			return [e.clientX - rect.left + ox, e.clientY - rect.top + oy].map((v, i) =>
+				clamp(Math.round(v / scale), 0, photo().size[i])
+			);
+		}
+		wall.onpointerdown = (e) => {
+			if (!image || drag || e.button !== 0) return;
+			const [x, y] = point(e);
+			wall.setPointerCapture(e.pointerId);
+			drag = { id: e.pointerId, x, y };
+			if (tool === 'pan') {
+				drag.pan = [cx, cy, e.clientX, e.clientY];
+				return;
+			}
+			const hit = ({ bbox: [a, b, r, d] }) => x >= a && x <= r && y >= b && y <= d;
+			const labels = state().labels;
+			if (labels.includes(selected)) {
+				const [a, b, r, d] = selected.bbox;
+				for (const i of [a, r])
+					for (const j of [b, d])
+						if (Math.hypot(i - x, j - y) * scale < 8) {
+							drag.x = i === a ? r : a;
+							drag.y = j === b ? d : b;
+							drag.old = selected;
+							return;
+						}
+			}
+			selected = labels.findLast(hit);
+			if (selected) {
+				drag.old = selected;
+				drag.move = true;
+			} else if ($('refs').checked) selected = photo().hints.find(hit);
+			render();
+		};
+		wall.onpointermove = (e) => {
+			if (drag?.id !== e.pointerId) return;
+			const { x, y, old, pan } = drag;
+			if (pan) {
+				cx = pan[0] + (pan[2] - e.clientX) / scale;
+				cy = pan[1] + (pan[3] - e.clientY) / scale;
+				render();
+				return;
+			}
+			const [u, v] = point(e);
+			let bbox = [Math.min(x, u), Math.min(y, v), Math.max(x, u), Math.max(y, v)];
+			if (drag.move) {
+				const [a, b, r, d] = old.bbox;
+				const dx = clamp(u - x, -a, photo().size[0] - r),
+					dy = clamp(v - y, -b, photo().size[1] - d);
+				bbox = [a + dx, b + dy, r + dx, d + dy];
+			}
+			drag.draft = { class: old?.class ?? tool, bbox };
+			render();
+		};
+		wall.onpointerup = (e) => {
+			if (drag?.id !== e.pointerId) return;
+			const { old, draft } = drag;
+			drag = null;
+			if (draft && String(old?.bbox) !== String(draft.bbox)) edit(old, draft);
+			render();
+		};
+		wall.onlostpointercapture = (e) => {
+			if (drag?.id === e.pointerId) {
+				drag = null;
+				render();
+			}
+		};
+		function magnify(factor, [x, y] = [cx, cy]) {
+			if (drag) return;
+			const z = clamp(zoom * factor, 1, 16);
+			cx = x + ((cx - x) * zoom) / z;
+			cy = y + ((cy - y) * zoom) / z;
+			zoom = z;
+			render();
+		}
+		wall.onwheel = (e) => {
+			e.preventDefault();
+			magnify(e.deltaY < 0 ? 1.3 : 1 / 1.3, point(e));
+		};
+		$('plus').onclick = () => magnify(1.5);
+		$('minus').onclick = () => magnify(1 / 1.5);
+		$('fit').onclick = () => moveTo(state().section);
+		$('photo').onchange = (e) => load(Number(e.target.value));
+		$('lang').onchange = (e) => {
+			lang = e.target.value;
+			translate();
+			render();
+		};
+		map.onclick = (e) => {
+			const p = photo(),
+				c = columns(p);
+			moveTo(
+				Math.min(
+					total(p) - 1,
+					Math.floor((e.offsetY / map.clientHeight) * rows(p)) * c +
+						Math.floor((e.offsetX / map.clientWidth) * c)
+				)
+			);
+		};
+		function step(d) {
+			const n = total(photo());
+			moveTo((state().section + n + d) % n);
+		}
+		$('next').onclick = () => step(1);
+		$('back').onclick = () => step(-1);
+		$('checked').onclick = () => {
+			const s = state(),
+				k = s.section;
+			s.checked[k] = !s.checked[k];
+			s.verifiedComplete = false;
+			dirty = true;
+			historyStack = [];
+			if (s.checked[k] && s.checked.includes(false)) {
+				let i = k;
+				do {
+					i = (i + 1) % s.checked.length;
+				} while (s.checked[i]);
+				moveTo(i);
+			} else render();
+		};
+		$('confirm').onchange = (e) => {
+			state().verifiedComplete = e.target.checked;
+			dirty = true;
+			render();
+		};
+		function download(name, data) {
+			const a = document.createElement('a');
+			a.href = URL.createObjectURL(
+				new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+			);
+			a.download = 'felsstudio-' + name + '.json';
+			a.click();
+			setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+		}
+		$('save').onclick = () => {
+			download('annotation-progress', { version: 1, states });
+			dirty = false;
+		};
+		$('export').onclick = () =>
+			download(
+				'evaluation',
+				states.flatMap((s, i) =>
+					s.verifiedComplete
+						? [
+								{
+									image: photos[i].image,
+									size: photos[i].size,
+									sha256: s.sha256,
+									verifiedComplete: true,
+									labels: s.labels.map(({ bbox, class: c }) => ({
+										bbox,
+										class: c
+									}))
+								}
+							]
+						: []
+				)
+			);
+		$('resume').onclick = () => $('upload').click();
+		$('upload').onchange = async (e) => {
+			const file = e.target.files[0];
+			e.target.value = '';
+			if (!file) return;
+			try {
+				const data = JSON.parse(await file.text());
+				if (
+					data.version !== 1 ||
+					!Array.isArray(data.states) ||
+					data.states.length !== photos.length
+				)
+					throw Error();
+				data.states.forEach((s, i) => {
+					const p = photos[i];
+					if (
+						s.sha256 !== p.sha256 ||
+						!Array.isArray(s.checked) ||
+						s.checked.length !== total(p) ||
+						!s.checked.every((v) => typeof v === 'boolean') ||
+						!Number.isInteger(s.section) ||
+						s.section < 0 ||
+						s.section >= total(p) ||
+						typeof s.verifiedComplete !== 'boolean' ||
+						(s.verifiedComplete && s.checked.includes(false)) ||
+						!Array.isArray(s.labels) ||
+						!s.labels.every((l) => valid(l, p)) ||
+						new Set(s.labels.map((l) => String(l.bbox))).size !== s.labels.length
+					)
+						throw Error();
+				});
+				if (
+					dirty &&
+					!window.confirm(t('Replace unsaved changes?', 'Ungespeicherte Änderungen ersetzen?'))
+				)
+					return;
+				states = data.states;
+				dirty = false;
+				message(t('Progress loaded', 'Fortschritt geladen'));
+				load(
+					Math.max(
+						0,
+						states.findIndex((s) => !s.verifiedComplete)
+					)
+				);
+			} catch {
+				message(
+					t('Invalid progress or different photos', 'Ungültiger Fortschritt oder andere Fotos')
+				);
+			}
+		};
+		window.onbeforeunload = (e) => {
+			if (dirty) {
+				e.preventDefault();
+				e.returnValue = true;
+			}
+		};
+		if (photos.length) {
+			photos.forEach((p, i) => $('photo').add(new Option(p.image, i)));
+			translate();
+			load(0);
+			new ResizeObserver(render).observe($('frame'));
+		} else document.body.textContent = 'Build an annotation session with annotate.py first.';
+	</script>
+</html>

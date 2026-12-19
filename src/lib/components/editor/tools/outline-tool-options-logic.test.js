@@ -14,7 +14,6 @@ function createOutlineTool() {
 		curveTension: 0.5,
 		freehandSmoothingPx: 2,
 		brushSizePx: 36,
-		followPhotoEdges: true,
 		setMode: vi.fn(),
 		setPreset: vi.fn(),
 		setFill: vi.fn(),
@@ -29,6 +28,8 @@ describe('createOutlineToolOptionsLogic', () => {
 		const actions = createOutlineToolOptionsLogic(() => tool);
 
 		actions.setMode('freehand');
+		actions.setMode('trace');
+		actions.setMode('mask');
 		actions.setPreset('slab');
 		actions.setFill('rgba(1, 2, 3, 0.3)');
 		actions.setFill('#ffffff', 1);
@@ -39,9 +40,10 @@ describe('createOutlineToolOptionsLogic', () => {
 		actions.setCurveTension('0.75');
 		actions.setFreehandSmoothing('4');
 		actions.setBrushSize('48');
-		actions.setFollowPhotoEdges(false);
 
 		expect(tool.setMode).toHaveBeenCalledWith('freehand');
+		expect(tool.setMode).toHaveBeenCalledWith('trace');
+		expect(tool.setMode).toHaveBeenCalledWith('mask');
 		expect(tool.setPreset).toHaveBeenCalledWith('slab');
 		expect(tool.setFill).toHaveBeenNthCalledWith(1, 'rgba(1, 2, 3, 0.3)');
 		expect(tool.setFill).toHaveBeenNthCalledWith(2, '#ffffff', 1);
@@ -52,8 +54,7 @@ describe('createOutlineToolOptionsLogic', () => {
 			gridSize: 0.025,
 			curveTension: 0.75,
 			freehandSmoothingPx: 4,
-			brushSizePx: 48,
-			followPhotoEdges: false
+			brushSizePx: 48
 		});
 	});
 

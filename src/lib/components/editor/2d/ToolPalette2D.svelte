@@ -45,7 +45,7 @@
 		{ id: 'select', icon: 'fa-arrow-pointer', label: $_('ui.select'), title: `${$_('ui.select')} (V)`, hasOptions: true },
 		{ id: 'route', icon: 'fa-route', label: $_('ui.route'), title: `${$_('ui.route')} (R)`, hasOptions: true },
 		{ id: 'multipitch', icon: 'fa-timeline', label: $_('ui.multipitch'), title: `${$_('ui.multipitch')} (M)`, hasOptions: true },
-		{ id: 'outline', icon: 'fa-draw-polygon', label: $_('ui.outline'), title: `${$_('ui.outline')} (O)`, hasOptions: true },
+		{ id: 'outline', icon: 'fa-draw-polygon', label: $_('ui.outline'), title: `${$_('ui.outline')} (O)`, hasOptions: true, openOptionsOnSelect: true },
 		{
 			id: 'fixpoint',
 			icon: 'fa-circle-dot',
@@ -63,6 +63,7 @@
 			onSelect: (context: { isActive: boolean }) => selectSymbolTool(features, context)
 		},
 		{ id: 'text', icon: 'fa-font', label: $_('ui.text'), title: `${$_('ui.text')} (T)`, hasOptions: true },
+		{ id: 'photo', icon: 'fa-wand-magic-sparkles', label: $_('photo.title'), title: $_('photo.title'), hasOptions: true, openOptionsOnSelect: true },
 		{ id: 'eraser', icon: 'fa-eraser', label: $_('ui.delete'), title: `${$_('ui.delete')} (E)` }
 	]);
 </script>

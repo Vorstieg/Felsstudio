@@ -1,11 +1,12 @@
 <script lang="ts">
 	import { _ } from 'svelte-i18n';
+	import PhotoTools from './PhotoTools.svelte';
 	import {
 		createTopo2DEditorState,
 		getTopo2DEditorState
 	} from '$lib/state/topo-2d-editor-state.svelte.ts';
 	import { base } from '$app/paths';
-	import { onMount } from 'svelte';
+	import { onMount, type Snippet } from 'svelte';
 	import { untrack } from 'svelte';
 	import { initializeIdCounters } from '$lib/assets/js/id-utils.ts';
 	import { createEditablePathResolver } from './editable-path.ts';
@@ -32,7 +33,10 @@
 		return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
 	}
 
-	let { editorState: providedEditorState = null }: { editorState?: Editor | null } = $props();
+	let {
+		editorState: providedEditorState = null,
+		children
+	}: { editorState?: Editor | null; children?: Snippet } = $props();
 
 	// svelte-ignore state_referenced_locally
 	const editor = providedEditorState || getTopo2DEditorState() || createTopo2DEditorState();
@@ -512,6 +516,7 @@
 
 <div
 	data-testid="topo-2d-editor"
+	data-photo-viewport
 	class="relative h-full w-full overflow-hidden bg-warm-white"
 	style="touch-action: none;"
 	ondragover={handleCanvasDragOver}
@@ -532,6 +537,10 @@
 	>
 		<g bind:this={gElement}></g>
 	</svg>
+	{@render children?.()}
+	{#if editor.ui.activeTool === 'photo' && !editor.ui.previewMode}
+		<PhotoTools {editor} />
+	{/if}
 	{#if isFileDragOver}
 		<div
 			class="pointer-events-none absolute inset-4 z-40 flex items-center justify-center rounded-sm border-2 border-dashed border-creator-blue bg-creator-blue/10 backdrop-blur-[1px]"

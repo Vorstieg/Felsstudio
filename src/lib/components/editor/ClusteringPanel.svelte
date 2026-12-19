@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { getTopo2DEditorState } from '$lib/state/topo-2d-editor-state.svelte.ts';
 	const topoSession = getTopo2DEditorState();
-	import { runClusteringPipeline } from '$lib/assets/js/clustering.ts';
+	import { getClusteringParams, runClusteringPipeline } from '$lib/assets/js/clustering.ts';
 	import { _ } from 'svelte-i18n';
 
 	let bounds = $derived.by(() => {
@@ -52,20 +52,10 @@
 			);
 		}
 
-		const params = {
-			radius: topoSession.clustering.radius,
-			minConfidence: topoSession.clustering.minConfidence,
-			maxEdgeDist: topoSession.clustering.maxEdgeDist,
-			minAngleCos: topoSession.clustering.minAngleCos,
-			maxCamDist: topoSession.clustering.maxCamDist,
-			minViewSpread: topoSession.clustering.minViewSpread,
-			minObservations: topoSession.clustering.minObservations
-		};
-
 		if (hitCount > 0) {
 			const result = runClusteringPipeline(
 				topoSession.clustering.rawHits,
-				params,
+				getClusteringParams(topoSession.clustering),
 				topoSession.clustering.gpsData
 			);
 			topoSession.clustering.clusters = result.clusters;
@@ -124,6 +114,7 @@
 				min="0.05"
 				max="1.5"
 				step="0.01"
+				aria-label={$_('ui.clustering_radius')}
 				bind:value={topoSession.clustering.radius}
 				class="w-full h-1 bg-black/10 rounded-none appearance-none cursor-pointer accent-creator-blue"
 			/>
@@ -147,6 +138,7 @@
 							min={bounds.conf[0]}
 							max={bounds.conf[1]}
 							step="0.01"
+							aria-label={$_('ui.confidence')}
 							bind:value={topoSession.clustering.minConfidence}
 							class="w-full h-1 bg-black/10 rounded-none appearance-none cursor-pointer accent-creator-blue"
 						/>
@@ -164,6 +156,7 @@
 							min={bounds.edge[0]}
 							max={bounds.edge[1]}
 							step="0.01"
+							aria-label={$_('ui.edge_dist')}
 							bind:value={topoSession.clustering.maxEdgeDist}
 							class="w-full h-1 bg-black/10 rounded-none appearance-none cursor-pointer accent-creator-blue"
 						/>
@@ -181,6 +174,7 @@
 							min={bounds.angle[0]}
 							max={bounds.angle[1]}
 							step="0.01"
+							aria-label={$_('ui.angle_cos')}
 							bind:value={topoSession.clustering.minAngleCos}
 							class="w-full h-1 bg-black/10 rounded-none appearance-none cursor-pointer accent-creator-blue"
 						/>
@@ -196,6 +190,7 @@
 							min={bounds.cam[0]}
 							max={bounds.cam[1]}
 							step="1"
+							aria-label={$_('ui.cam_dist')}
 							bind:value={topoSession.clustering.maxCamDist}
 							class="w-full h-1 bg-black/10 rounded-none appearance-none cursor-pointer accent-creator-blue"
 						/>
@@ -220,6 +215,7 @@
 							min="0"
 							max="2"
 							step="0.05"
+							aria-label={$_('ui.min_spread')}
 							bind:value={topoSession.clustering.minViewSpread}
 							class="w-full h-1 bg-black/10 rounded-none appearance-none cursor-pointer accent-creator-blue"
 						/>
@@ -235,6 +231,7 @@
 							min="1"
 							max="50"
 							step="1"
+							aria-label={$_('ui.min_obs')}
 							bind:value={topoSession.clustering.minObservations}
 							class="w-full h-1 bg-black/10 rounded-none appearance-none cursor-pointer accent-creator-blue"
 						/>

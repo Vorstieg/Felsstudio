@@ -1,7 +1,7 @@
 import type { OutlinePresetId } from '$lib/assets/js/outline-geometry.ts';
 import { createGridOptionsLogic, numericValue } from './path-drawing-logic.ts';
 
-type OutlineMode = 'polyline' | 'rectangle' | 'circle' | 'freehand' | 'brush' | 'preset';
+import type { OutlineMode } from './OutlineTool.svelte.ts';
 
 type OutlineToolTarget = {
 	id: string;
@@ -10,7 +10,6 @@ type OutlineToolTarget = {
 	curveTension: number;
 	freehandSmoothingPx: number;
 	brushSizePx: number;
-	followPhotoEdges: boolean;
 	setMode: (mode: OutlineMode) => void;
 	setPreset: (preset: OutlinePresetId) => void;
 	setFill: (color: string, opacity?: number) => void;
@@ -78,9 +77,7 @@ export function createOutlineToolOptionsLogic(
 		setBrushSize: (value: unknown) => {
 			const brushSize = numericValue(value, { min: 8, max: 120 });
 			if (brushSize != null) withOutlineTool((tool) => (tool.brushSizePx = brushSize));
-		},
-		setFollowPhotoEdges: (enabled: boolean) =>
-			withOutlineTool((tool) => (tool.followPhotoEdges = Boolean(enabled)))
+		}
 	};
 }
 

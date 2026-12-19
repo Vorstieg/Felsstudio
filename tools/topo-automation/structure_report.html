@@ -1,0 +1,953 @@
+<!doctype html>
+<html lang="en">
+	<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+	<meta
+		http-equiv="Content-Security-Policy"
+		content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:"
+	/>
+	<title>Felsstudio · Structural lines</title>
+	<style>
+		* {
+			box-sizing: border-box;
+		}
+		body {
+			margin: 0;
+			color: #171716;
+			background: #f6f5f4;
+			font:
+				14px/1.45 Inter,
+				system-ui,
+				sans-serif;
+		}
+		header,
+		section {
+			background: white;
+			border-bottom: 1px solid #0002;
+		}
+		nav,
+		main {
+			max-width: 1550px;
+			padding: 12px 22px;
+			margin: auto;
+		}
+		nav,
+		.row {
+			display: flex;
+			align-items: center;
+			gap: 8px;
+			flex-wrap: wrap;
+		}
+		strong {
+			font-size: 19px;
+			letter-spacing: -0.7px;
+		}
+		strong:before {
+			content: '';
+			display: inline-block;
+			width: 12px;
+			height: 12px;
+			transform: rotate(45deg);
+			background: #2a9d99;
+			margin-right: 10px;
+		}
+		.grow {
+			flex: 1;
+		}
+		button,
+		select {
+			cursor: pointer;
+			background: #efefee;
+			border: none;
+			color: inherit;
+			padding: 10px 12px;
+			font:
+				600 13px Inter,
+				system-ui,
+				sans-serif;
+			max-width: 100%;
+			border-radius: 2px;
+		}
+		button:disabled {
+			opacity: 0.55;
+			cursor: default;
+		}
+		button:hover:enabled,
+		select:hover {
+			outline: 1px solid #0075de;
+		}
+		button[aria-pressed='true'],
+		.primary:enabled {
+			color: white;
+			background: #0075de;
+		}
+		h1,
+		h2 {
+			letter-spacing: -0.045em;
+			line-height: 1.15;
+			margin: 10px 0;
+		}
+		h1 {
+			font-size: clamp(23px, 3vw, 34px);
+		}
+		h2 {
+			font-size: 19px;
+		}
+		p,
+		small {
+			color: #615e59;
+			margin: 6px 0 12px;
+		}
+		#rail {
+			display: flex;
+			overflow: auto;
+			gap: 6px;
+			margin: 12px 0;
+		}
+		#rail button {
+			padding: 3px;
+			flex: 1;
+			min-width: 88px;
+			position: relative;
+			background: white;
+		}
+		#rail button[aria-pressed='true'] {
+			background: #0075de;
+		}
+		#rail img {
+			width: 100%;
+			height: 68px;
+			object-fit: cover;
+			display: block;
+		}
+		#rail span {
+			position: absolute;
+			left: 6px;
+			bottom: 6px;
+			background: #000a;
+			color: white;
+			padding: 2px 6px;
+		}
+		section {
+			padding: 14px;
+			border: 1px solid #0002;
+			border-radius: 2px;
+			margin: 10px 0;
+		}
+		#panes {
+			display: grid;
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+			gap: 10px;
+			margin-top: 12px;
+		}
+		#panes.two {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+		#panes.single {
+			grid-template-columns: 1fr;
+		}
+		figure {
+			margin: 0;
+			min-width: 0;
+		}
+		figcaption {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			font-weight: 650;
+			padding-bottom: 7px;
+		}
+		.stage {
+			display: grid;
+			place-items: center;
+			background: #262423;
+			position: relative;
+		}
+		svg {
+			display: block;
+			width: 100%;
+			max-height: 62vh;
+		}
+		.single svg {
+			max-height: 72vh;
+		}
+		polyline {
+			stroke-linecap: round;
+			stroke-linejoin: round;
+			fill: none;
+			vector-effect: non-scaling-stroke;
+			pointer-events: none;
+		}
+		.hit {
+			stroke: transparent;
+			stroke-width: 16;
+			cursor: pointer;
+			pointer-events: stroke;
+		}
+		circle {
+			fill: white;
+			stroke: #0075de;
+			stroke-width: 2;
+			cursor: move;
+			touch-action: none;
+			vector-effect: non-scaling-stroke;
+		}
+		svg.tracing {
+			cursor: crosshair;
+		}
+		.sym-g {
+			pointer-events: none;
+		}
+		.sym-pill {
+			font:
+				600 12px Inter,
+				system-ui,
+				sans-serif;
+		}
+		.legend {
+			display: flex;
+			gap: 12px;
+			flex-wrap: wrap;
+			font-size: 12px;
+			color: #615e59;
+			margin-top: 6px;
+		}
+		.dot {
+			display: inline-block;
+			width: 9px;
+			height: 9px;
+			border-radius: 2px;
+			margin-right: 5px;
+			vertical-align: middle;
+		}
+		#actions {
+			margin-top: 12px;
+		}
+		#status {
+			font-weight: 600;
+			color: #116a66;
+		}
+		input {
+			accent-color: #0075de;
+		}
+		label {
+			cursor: pointer;
+		}
+		table {
+			border-collapse: collapse;
+			width: 100%;
+			font-size: 13px;
+		}
+		th,
+		td {
+			text-align: right;
+			padding: 8px;
+			border-bottom: 1px solid #0001;
+		}
+		th:first-child,
+		td:first-child {
+			text-align: left;
+		}
+		tbody button {
+			padding: 6px;
+			background: transparent;
+			text-align: left;
+		}
+		tr.active {
+			background: #e8f4ff;
+		}
+		@media (max-width: 850px) {
+			nav,
+			main {
+				padding: 10px;
+			}
+			#panes,
+			#panes.two {
+				grid-template-columns: 1fr;
+			}
+			section {
+				padding: 10px;
+			}
+			button {
+				padding: 9px;
+			}
+			#rail img {
+				height: 52px;
+			}
+			#file {
+				width: 100%;
+			}
+		}
+	</style>
+	<header>
+		<nav>
+			<strong>Felsstudio</strong><span id="tag"></span><span class="grow"></span
+			><span id="status"></span><button class="primary" id="export"></button
+			><select id="lang" aria-label="Language">
+				<option value="en">EN</option>
+				<option value="de">DE</option>
+			</select>
+		</nav>
+	</header>
+	<main>
+		<h1 id="title"></h1>
+		<p id="intro"></p>
+		<div id="rail"></div>
+		<section>
+			<div class="row">
+				<button id="prev">←</button
+				><select id="file"></select
+				><button id="next">→</button><small id="meta"></small><span class="grow"></span
+				><button id="trace" aria-pressed="false"></button
+				><label id="symbolsWrap"><input id="symbols" type="checkbox" checked /> <span id="symbolsLabel"></span></label
+				><label><input id="visible" type="checkbox" checked /> <span id="show"></span></label
+				><label><input id="map" type="checkbox" /> <span id="depthMap"></span></label>
+			</div>
+			<div class="row" id="modes"></div>
+			<div id="panes"></div>
+			<div class="legend" id="legend"></div>
+			<p id="observation" style="color: #116a66; font-weight: 600; margin-top: 12px"></p>
+			<div class="row" id="actions">
+				<span id="line"></span><button id="keep" class="primary"></button><button id="skip"></button
+				><button id="undo"></button><button id="reset"></button>
+			</div>
+			<p id="help"></p>
+		</section>
+		<section>
+			<h2 id="summary"></h2>
+			<p id="findings"></p>
+			<div style="overflow: auto">
+				<table>
+					<thead id="head"></thead>
+					<tbody id="results"></tbody>
+				</table>
+			</div>
+			<p id="notes"></p>
+		</section>
+	</main>
+	<script>
+		const data = /* WALLS */ [];
+		const $ = (id) => document.getElementById(id);
+		let index = 0,
+			mode = 'all',
+			selection = null,
+			drag = null,
+			traceMode = false,
+			traceStart = null,
+			traceSeq = 0;
+		const changes = new Map(),
+			historyList = [],
+			guideCache = new Map();
+		const t = (en, de) => ($('lang').value === 'en' ? en : de);
+		$('lang').value = navigator.language.startsWith('de') ? 'de' : 'en';
+		const names = () => ({
+			all: t('Compare', 'Vergleich'),
+			edges: t('Image edges', 'Bildkanten'),
+			depth: t('Depth edges', 'Tiefenkanten'),
+			combined: t('Combined', 'Kombiniert'),
+			shapes: t('Large depth structures', 'Große Tiefenstrukturen')
+		});
+		const symLabels = () => ({
+			corner: t('Corner', 'Verschneidung'),
+			chimney: t('Chimney', 'Kamin'),
+			overhang: t('Overhang', 'Überhang'),
+			roof: t('Roof', 'Dach'),
+			ledge: t('Ledge', 'Band'),
+			cave: t('Cave', 'Höhle'),
+			slab: t('Slab', 'Platte'),
+			crack: t('Crack', 'Riss'),
+			water_streak: t('Water streak', 'Wasserrinne'),
+			tree: t('Tree', 'Baum'),
+			grass: t('Grass', 'Gras')
+		});
+		const symGlyphs = {
+			corner: 'M-6,-5 L0,5 L6,-5',
+			chimney: 'M-4,-6 L-4,6 M4,-6 L4,6 M-4,0 L4,0',
+			overhang: 'M-6,5 L-6,-4 L6,-4',
+			roof: 'M-7,5 L-7,-5 L7,-5 L7,-1',
+			ledge: 'M-7,3 L0,3 L0,-3 L7,-3',
+			cave: 'M-6,5 A6,7 0 0,1 6,5 Z',
+			slab: 'M-6,5 L4,-5 M-2,5 L7,-4',
+			crack: 'M0,-6 L-3,-2 L2,1 L-1,6',
+			water_streak: 'M-3,-6 Q-1,-2 -3,2 T-3,6 M3,-6 Q5,-2 3,2 T3,6',
+			tree: 'M0,-6 L-5,2 L5,2 Z M0,2 L0,6',
+			grass: 'M-5,4 L-3,-3 M0,4 L0,-4 M5,4 L3,-3'
+		};
+		const keys = data.length ? Object.keys(data[0].methods) : [];
+		const isShapesMode = keys.includes('shapes');
+		const hasSymbols = data.some((r) => r.symbols && r.symbols.length);
+		const hasGuide = data.some((r) => Boolean(r.guide));
+		const active = () => data[index];
+		const label = (el, str) => ($(el).textContent = str);
+		function decodeGuide(idx) {
+			if (guideCache.has(idx)) return guideCache.get(idx);
+			const g = data[idx].guide;
+			if (!g) return null;
+			const bin = atob(g.data);
+			const arr = new Uint8Array(bin.length);
+			for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+			const decoded = { w: g.w, h: g.h, data: arr };
+			guideCache.set(idx, decoded);
+			return decoded;
+		}
+		function simplifyDP(pts, eps) {
+			if (pts.length <= 2) return pts;
+			let maxD = 0,
+				idx = 0;
+			const [x1, y1] = pts[0],
+				[x2, y2] = pts[pts.length - 1];
+			const dx = x2 - x1,
+				dy = y2 - y1,
+				len = Math.hypot(dx, dy) || 1;
+			for (let i = 1; i < pts.length - 1; i++) {
+				const d = Math.abs(dy * pts[i][0] - dx * pts[i][1] + x2 * y1 - y2 * x1) / len;
+				if (d > maxD) {
+					maxD = d;
+					idx = i;
+				}
+			}
+			if (maxD > eps) {
+				const a = simplifyDP(pts.slice(0, idx + 1), eps);
+				const b = simplifyDP(pts.slice(idx), eps);
+				return a.slice(0, -1).concat(b);
+			}
+			return [pts[0], pts[pts.length - 1]];
+		}
+		function tracePath(guide, p0, p1) {
+			const { w, h, data: ridge } = guide;
+			const sx = Math.max(0, Math.min(w - 1, Math.round(p0[0] * (w - 1))));
+			const sy = Math.max(0, Math.min(h - 1, Math.round(p0[1] * (h - 1))));
+			const tx = Math.max(0, Math.min(w - 1, Math.round(p1[0] * (w - 1))));
+			const ty = Math.max(0, Math.min(h - 1, Math.round(p1[1] * (h - 1))));
+			const n = w * h;
+			const dist = new Float32Array(n).fill(Infinity);
+			const prev = new Int32Array(n).fill(-1);
+			const start = sy * w + sx,
+				goal = ty * w + tx;
+			dist[start] = 0;
+			// Minimal binary heap storing [priority, node]
+			const heapP = [0],
+				heapN = [start];
+			const push = (pr, nd) => {
+				let i = heapP.length;
+				heapP.push(pr);
+				heapN.push(nd);
+				while (i > 0) {
+					const p = (i - 1) >> 1;
+					if (heapP[p] <= pr) break;
+					heapP[i] = heapP[p];
+					heapN[i] = heapN[p];
+					i = p;
+				}
+				heapP[i] = pr;
+				heapN[i] = nd;
+			};
+			const pop = () => {
+				const top = heapN[0],
+					lastP = heapP.pop(),
+					lastN = heapN.pop();
+				if (heapP.length) {
+					let i = 0;
+					const len = heapP.length;
+					while (true) {
+						let l = (i << 1) + 1,
+							r = l + 1,
+							m = i;
+						if (l < len && heapP[l] < heapP[m]) m = l;
+						if (r < len && heapP[r] < heapP[m]) m = r;
+						if (m === i) break;
+						heapP[i] = heapP[m];
+						heapN[i] = heapN[m];
+						i = m;
+					}
+					heapP[i] = lastP;
+					heapN[i] = lastN;
+				}
+				return top;
+			};
+			const dirs = [
+				[-1, 0, 1],
+				[1, 0, 1],
+				[0, -1, 1],
+				[0, 1, 1],
+				[-1, -1, 1.4142],
+				[1, -1, 1.4142],
+				[-1, 1, 1.4142],
+				[1, 1, 1.4142]
+			];
+			while (heapN.length) {
+				const u = pop();
+				if (u === goal) break;
+				const du = dist[u];
+				const ux = u % w,
+					uy = (u / w) | 0;
+				for (const [dx, dy, step] of dirs) {
+					const vx = ux + dx,
+						vy = uy + dy;
+					if (vx < 0 || vx >= w || vy < 0 || vy >= h) continue;
+					const v = vy * w + vx;
+					const r = ridge[v] / 255;
+					const cost = step * (0.1 + Math.pow(1 - r, 2.2));
+					const nd = du + cost;
+					if (nd < dist[v]) {
+						dist[v] = nd;
+						prev[v] = u;
+						const hEst = Math.hypot(tx - vx, ty - vy) * 0.1;
+						push(nd + hEst, v);
+					}
+				}
+			}
+			const raw = [];
+			for (let cur = goal; cur !== -1; cur = prev[cur]) {
+				raw.push([(cur % w) / (w - 1), ((cur / w) | 0) / (h - 1)]);
+				if (cur === start) break;
+			}
+			raw.reverse();
+			if (raw.length < 2) return [p0, p1];
+			raw[0] = p0;
+			raw[raw.length - 1] = p1;
+			return simplifyDP(raw, 0.008);
+		}
+		function translate() {
+			document.documentElement.lang = $('lang').value;
+			const copy = {
+				tag: isShapesMode
+					? t('Depth structure experiment', 'Tiefenstruktur-Experiment')
+					: t('Outline experiment', 'Konturexperiment'),
+				export: t('Export kept lines', 'Auswahl exportieren'),
+				title: isShapesMode
+					? t('Do broad depth shapes recover large wall features?', 'Finden breite Tiefenformen große Felsstrukturen?')
+					: t('Which lines describe the wall?', 'Welche Linien zeigen die Felsstruktur?'),
+				intro: isShapesMode
+					? t(
+							'Compare the original depth-edge baseline against a depth-only detector for broad steps, ledges, and gradual folds. Select a line to inspect or refine it.',
+							'Vergleiche die bisherigen Tiefenkanten mit einem rein tiefenbasierten Detektor für breite Stufen, Bänder und sanfte Kanten. Klicke eine Linie zum Prüfen oder Anpassen an.'
+						)
+					: t(
+							'Compare visible contours, estimated depth breaks and visible contours supported by depth. Select a line to inspect it.',
+							'Vergleiche sichtbare Kanten, geschätzte Tiefensprünge und durch Tiefe gestützte Konturen. Klicke eine Linie zum Prüfen an.'
+						),
+				show: t('Show lines', 'Linien anzeigen'),
+				symbolsLabel: t('Symbols', 'Symbole'),
+				trace: t('Trace (2 clicks)', 'Nachzeichnen (2 Klicks)'),
+				depthMap: t('Depth map', 'Tiefenkarte'),
+				keep: t('Keep line', 'Linie behalten'),
+				skip: t('Dismiss', 'Verwerfen'),
+				undo: t('Undo', 'Rückgängig'),
+				reset: t('Reset photo', 'Foto zurücksetzen'),
+				help: t(
+					'Click a line to enlarge its panel. Drag white points to refine it. Blue lines are suggestions, teal lines are kept. Changes stay here until you close the page. Export saves experimental JSON only.',
+					'Klicke eine Linie an, um die Ansicht zu vergrößern. Ziehe weiße Punkte zum Anpassen. Blau zeigt Vorschläge, Türkis die Auswahl. Änderungen bleiben bis zum Schließen lokal. Der Export speichert nur experimentelles JSON.'
+				),
+				summary: t('Results across the photographs', 'Ergebnisse aller Fotos'),
+				notes: isShapesMode
+					? t(
+							'Up to four lines per method. Counts measure output, not accuracy. Large depth structures subtract the broad background slope (suppressing side-lobes and smooth tilted planes) and also track principal curvature ridges for gradual corners and bends. Depth Anything V2 Small estimates relative depth; lighter areas appear closer. CPU time covers depth preprocessing, inference and resizing.',
+							'Höchstens vier Linien je Methode. Die Anzahl sagt nichts über die Genauigkeit aus. Große Tiefenstrukturen subtrahieren die großräumige Wandneigung (ohne Nebenmaxima oder glatte schräge Wände) und verfolgen zusätzlich Hauptkrümmungsrücken für sanfte Ecken und Kanten. Depth Anything V2 Small schätzt relative Tiefe; helle Bereiche erscheinen näher. Die CPU-Zeit umfasst Vorverarbeitung, Tiefenschätzung und Skalierung.'
+						)
+					: t(
+							'Up to four lines per method. Counts measure output, not accuracy. The combined method permits shorter contours, filters green and highly saturated patches and requires depth support. Depth Anything V2 Small estimates relative depth. Lighter areas appear closer. CPU time covers depth preprocessing, inference and resizing.',
+							'Höchstens vier Linien je Methode. Die Anzahl sagt nichts über die Genauigkeit aus. Die Kombination erlaubt kürzere Konturen, filtert grüne und stark gesättigte Flächen und verlangt Tiefenhinweise. Depth Anything V2 Small schätzt relative Tiefe. Helle Bereiche erscheinen näher. Die CPU-Zeit umfasst Vorverarbeitung, Tiefenschätzung und Skalierung.'
+						)
+			};
+			for (const [id, value] of Object.entries(copy)) label(id, value);
+			$('file').ariaLabel = t('Photograph', 'Foto');
+			$('prev').ariaLabel = t('Previous', 'Zurück');
+			$('next').ariaLabel = t('Next', 'Weiter');
+		}
+		function button(parent, text, action, pressed) {
+			const b = document.createElement('button');
+			b.textContent = text;
+			b.onclick = action;
+			if (pressed !== undefined) b.setAttribute('aria-pressed', String(pressed));
+			parent.append(b);
+			return b;
+		}
+		function go(i) {
+			index = (i + data.length) % data.length;
+			selection = null;
+			traceStart = null;
+			render();
+		}
+		function setMode(m) {
+			mode = m;
+			selection = null;
+			if (m !== 'shapes') {
+				traceMode = false;
+				traceStart = null;
+			}
+			render();
+		}
+		function idFor(m, n) {
+			return [index, m, n].join('/');
+		}
+		function lineIds(m) {
+			const base = active().methods[m].map((_, n) => idFor(m, n));
+			const prefix = index + '/' + m + '/t';
+			for (const id of changes.keys()) if (id.startsWith(prefix)) base.push(id);
+			return base;
+		}
+		function get(id) {
+			const [i, m, n] = id.split('/');
+			return changes.get(id) ?? { points: data[i].methods[m][n], status: 'open' };
+		}
+		function commit(id, value) {
+			historyList.push({ index, mode, selection, prev: new Map(changes) });
+			changes.set(id, value);
+			selection = null;
+			render();
+		}
+		function drawSymbols(svg, m) {
+			if (!hasSymbols || !$('symbols').checked || (isShapesMode && m !== 'shapes')) return;
+			const syms = active().symbols || [];
+			if (!syms.length) return;
+			const [w, h] = active().size;
+			const inv = 1 / Math.max(0.05, svg.getScreenCTM().a);
+			const labels = symLabels();
+			const ns = 'http://www.w3.org/2000/svg';
+			syms.forEach((s) => {
+				const g = document.createElementNS(ns, 'g');
+				g.setAttribute('class', 'sym-g');
+				const text = labels[s.kind] || s.kind;
+				const pillW = Math.max(66, 28 + text.length * 7.2);
+				const halfW = (pillW / 2 + 6) * inv;
+				const halfH = 18 * inv;
+				const px = Math.max(halfW, Math.min(w - halfW, s.x * w));
+				const py = Math.max(halfH, Math.min(h - halfH, s.y * h));
+				g.setAttribute('transform', 'translate(' + px + ',' + py + ') scale(' + inv + ')');
+				const isDepth = s.source === 'depth';
+				const bg = isDepth ? '#e6f7f5ee' : '#fff8e6ee';
+				const stroke = isDepth ? '#116a66' : '#9a6300';
+				const rect = document.createElementNS(ns, 'rect');
+				rect.setAttribute('x', -pillW / 2);
+				rect.setAttribute('y', -13);
+				rect.setAttribute('width', pillW);
+				rect.setAttribute('height', 26);
+				rect.setAttribute('rx', 2);
+				rect.setAttribute('fill', bg);
+				rect.setAttribute('stroke', stroke);
+				rect.setAttribute('stroke-width', 1.4);
+				g.append(rect);
+				const icon = document.createElementNS(ns, 'path');
+				icon.setAttribute('d', symGlyphs[s.kind] || 'M-4,0 L4,0');
+				icon.setAttribute('transform', 'translate(' + (-pillW / 2 + 13) + ',0)');
+				icon.setAttribute('fill', 'none');
+				icon.setAttribute('stroke', stroke);
+				icon.setAttribute('stroke-width', 1.8);
+				icon.setAttribute('stroke-linecap', 'round');
+				icon.setAttribute('stroke-linejoin', 'round');
+				g.append(icon);
+				const txt = document.createElementNS(ns, 'text');
+				txt.setAttribute('class', 'sym-pill');
+				txt.setAttribute('x', -pillW / 2 + 25);
+				txt.setAttribute('y', 4);
+				txt.setAttribute('fill', '#171716');
+				txt.textContent = text;
+				g.append(txt);
+				svg.append(g);
+			});
+		}
+		function draw(svg, m) {
+			svg.querySelectorAll('polyline,circle,g.sym-g').forEach((el) => el.remove());
+			const [w, h] = active().size;
+			const add = (tag, attrs) => {
+				const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+				Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, v));
+				svg.append(el);
+				return el;
+			};
+			if ($('visible').checked) {
+				lineIds(m).forEach((id) => {
+					const item = get(id);
+					if (item.status === 'skip') return;
+					const points = item.points.map(([x, y]) => [x * w, y * h].join(',')).join(' ');
+					add('polyline', { 'data-line': id, points, stroke: '#151514bb', 'stroke-width': 5 });
+					add('polyline', {
+						'data-line': id,
+						points,
+						stroke: item.status === 'keep' ? '#38e2ce' : '#fff',
+						'stroke-width': 3.5
+					});
+					add('polyline', {
+						'data-line': id,
+						points,
+						stroke: item.status === 'keep' ? '#116a66' : '#0075de',
+						'stroke-width': 2
+					});
+					add('polyline', { 'data-line': id, points, class: 'hit' }).onclick = (e) => {
+						if (traceMode) return;
+						e.stopPropagation();
+						mode = m;
+						selection = id;
+						render();
+					};
+				});
+			}
+			drawSymbols(svg, m);
+			if (traceMode && traceStart && (!isShapesMode || m === 'shapes')) {
+				add('circle', {
+					cx: traceStart[0] * w,
+					cy: traceStart[1] * h,
+					r: 7 / Math.max(0.05, svg.getScreenCTM().a),
+					style: 'fill:#0075de;stroke:#fff;cursor:crosshair'
+				});
+			}
+			if (!selection || traceMode) return;
+			const item = get(selection);
+			item.points.forEach(([x, y], n) => {
+				const el = add('circle', {
+					cx: x * w,
+					cy: y * h,
+					r: 6 / Math.max(0.05, svg.getScreenCTM().a)
+				});
+				el.onpointerdown = (e) => {
+					if (drag || e.button !== 0) return;
+					svg.setPointerCapture(e.pointerId);
+					drag = { id: e.pointerId, n, item: structuredClone(item) };
+				};
+			});
+		}
+		function panel(m) {
+			const fig = document.createElement('figure'),
+				cap = document.createElement('figcaption');
+			const count = lineIds(m).filter((id) => get(id).status !== 'skip').length;
+			cap.textContent = names()[m] + ' · ' + count;
+			button(cap, mode === 'all' ? t('Enlarge', 'Vergrößern') : names().all, () =>
+				setMode(mode === 'all' ? m : 'all')
+			);
+			fig.append(cap);
+			const div = document.createElement('div');
+			div.className = 'stage';
+			fig.append(div);
+			const [w, h] = active().size;
+			div.innerHTML =
+				'<svg viewBox="0 0 ' +
+				w +
+				' ' +
+				h +
+				'"><image width="' +
+				w +
+				'" height="' +
+				h +
+				'"/></svg>';
+			const svg = div.firstElementChild;
+			if (traceMode && (!isShapesMode || m === 'shapes')) svg.classList.add('tracing');
+			svg.firstElementChild.setAttribute('href', $('map').checked ? active().map : active().photo);
+			$('panes').append(fig);
+			draw(svg, m);
+			svg.onclick = (e) => {
+				if (!traceMode || (isShapesMode && m !== 'shapes')) return;
+				const pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse());
+				const norm = [pt.x / w, pt.y / h].map((v) => Math.max(0, Math.min(1, v)));
+				if (!traceStart) {
+					traceStart = norm;
+					render();
+					return;
+				}
+				const guide = decodeGuide(index);
+				const pts = guide ? tracePath(guide, traceStart, norm) : [traceStart, norm];
+				const id = idFor(m, 't' + traceSeq++);
+				historyList.push({ index, mode, selection, prev: new Map(changes) });
+				changes.set(id, { points: pts, status: 'keep', traced: true });
+				traceStart = null;
+				traceMode = false;
+				selection = id;
+				$('visible').checked = true;
+				render();
+			};
+			svg.onpointermove = (e) => {
+				if (drag?.id !== e.pointerId) return;
+				const pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse());
+				drag.item.points[drag.n] = [pt.x / w, pt.y / h].map((x) => Math.max(0, Math.min(1, x)));
+				const pts = drag.item.points.map(([x, y]) => [x * w, y * h].join(',')).join(' ');
+				svg
+					.querySelectorAll('[data-line="' + selection + '"]')
+					.forEach((el) => el.setAttribute('points', pts));
+				const handle = svg.querySelectorAll('circle')[drag.n];
+				handle.setAttribute('cx', drag.item.points[drag.n][0] * w);
+				handle.setAttribute('cy', drag.item.points[drag.n][1] * h);
+			};
+			svg.onpointerup = (e) => {
+				if (drag?.id !== e.pointerId) return;
+				const id = selection,
+					item = drag.item;
+				drag = null;
+				historyList.push({ index, mode, selection, prev: new Map(changes) });
+				changes.set(id, item);
+				render();
+			};
+			svg.onlostpointercapture = () => {
+				if (drag) {
+					drag = null;
+					render();
+				}
+			};
+		}
+		function kept() {
+			return Array.from(changes)
+				.filter(([, v]) => v.status === 'keep')
+				.map(([id, v]) => {
+					const [i, method] = id.split('/');
+					return { image: data[i].name, size: data[i].original, method, points: v.points };
+				});
+		}
+		function render() {
+			drag = null;
+			const row = active();
+			$('file').value = index;
+			$('trace').hidden = !hasGuide;
+			$('trace').setAttribute('aria-pressed', String(traceMode));
+			$('symbolsWrap').hidden = !hasSymbols;
+			Array.from($('rail').children).forEach((el, i) =>
+				el.setAttribute('aria-pressed', String(i === index))
+			);
+			label('observation', row.note ? t(...row.note) : '');
+			label('meta', row.original.join(' × ') + ' px');
+			$('modes').replaceChildren();
+			for (const m of ['all', ...keys])
+				button($('modes'), names()[m] || m, () => setMode(m), mode === m);
+			$('panes').className = mode === 'all' ? (keys.length === 2 ? 'two' : '') : 'single';
+			$('panes').replaceChildren();
+			(mode === 'all' ? keys : [mode]).forEach(panel);
+			if (hasSymbols && $('symbols').checked) {
+				$('legend').innerHTML =
+					'<span><i class="dot" style="background:#116a66"></i>' +
+					t('Depth geometry (corner, chimney, overhang, roof, ledge, cave, slab)', 'Tiefengeometrie (Verschneidung, Kamin, Überhang, Dach, Band, Höhle, Platte)') +
+					'</span><span><i class="dot" style="background:#9a6300"></i>' +
+					t('Visual cues (crack, water streak, tree, grass)', 'Visuelle Hinweise (Riss, Wasserrinne, Baum, Gras)') +
+					'</span>';
+			} else {
+				$('legend').textContent = '';
+			}
+			const selPart = selection ? selection.split('/')[2] : '';
+			label(
+				'line',
+				traceMode
+					? traceStart
+						? t('Click end point to trace…', 'Endpunkt zum Nachzeichnen anklicken…')
+						: t('Click start point on the wall…', 'Startpunkt auf der Wand anklicken…')
+					: selection
+						? selPart.startsWith('t')
+							? t('Traced line', 'Nachgezeichnete Linie')
+							: t('Line ', 'Linie ') + (Number(selPart) + 1)
+						: t('Select a line', 'Linie auswählen')
+			);
+			$('keep').disabled = !selection || get(selection).status === 'keep';
+			$('skip').disabled = !selection;
+			$('undo').disabled = !historyList.length;
+			$('reset').disabled = !Array.from(changes.keys()).some((id) => id.startsWith(index + '/'));
+			const n = kept().length;
+			$('export').disabled = !n;
+			label('status', n + t(' kept', ' ausgewählt'));
+			$('head').replaceChildren();
+			const tr = $('head').insertRow();
+			const cols = [t('Photo', 'Foto'), ...keys.map((k) => names()[k])];
+			if (hasSymbols) cols.push(t('Symbols', 'Symbole'));
+			cols.push('CPU · s');
+			for (const v of cols) {
+				const th = document.createElement('th');
+				th.textContent = v;
+				tr.append(th);
+			}
+			$('results').replaceChildren();
+			const labels = symLabels();
+			data.forEach((r, i) => {
+				const tr = $('results').insertRow();
+				if (index === i) tr.className = 'active';
+				button(tr.insertCell(), r.name, () => {
+					go(i);
+					$('rail').scrollIntoView();
+				});
+				for (const k of keys) tr.insertCell().textContent = r.methods[k].length;
+				if (hasSymbols) {
+					tr.insertCell().textContent = (r.symbols || [])
+						.map((s) => labels[s.kind] || s.kind)
+						.join(', ');
+				}
+				tr.insertCell().textContent = r.seconds.toFixed(2);
+			});
+			label(
+				'findings',
+				isShapesMode
+					? t(
+							'Large depth structures mask greenery and thin foreground twigs while keeping the rock-vs-sky outline. Use Trace (2 clicks) to follow any feature between two points, and toggle Symbols to inspect experimental depth geometry and visual cues.',
+							'Große Tiefenstrukturen maskieren Grünzeug und dünne Äste im Vordergrund, behalten aber die Fels-Himmel-Kontur. Mit Nachzeichnen (2 Klicks) lässt sich jede Struktur zwischen zwei Punkten verfolgen; Symbole zeigt experimentelle Tiefengeometrie und visuelle Hinweise.'
+						)
+					: t(
+							'Look for ledges and corners where edges agree. Depth can miss fine cracks or follow branches and foreground objects. These lines have no assigned feature type.',
+							'Achte auf Bänder und Ecken mit übereinstimmenden Kanten. Die Tiefenschätzung kann feine Risse übersehen oder Ästen und Objekten im Vordergrund folgen. Die Linien haben keine automatische Klassifizierung.'
+						)
+			);
+		}
+		data.forEach((r, i) => {
+			$('file').add(new Option(r.name, i));
+			const b = button($('rail'), '', () => go(i));
+			const img = new Image();
+			img.src = r.photo;
+			img.alt = r.name;
+			b.title = r.name;
+			const badge = document.createElement('span');
+			badge.textContent = i + 1;
+			b.append(img, badge);
+		});
+		$('next').onclick = () => go(index + 1);
+		$('prev').onclick = () => go(index - 1);
+		$('file').onchange = (e) => go(Number(e.target.value));
+		$('lang').onchange = () => {
+			translate();
+			render();
+		};
+		$('visible').onchange = () => {
+			selection = null;
+			render();
+		};
+		$('symbols').onchange = render;
+		$('trace').onclick = () => {
+			traceMode = !traceMode;
+			traceStart = null;
+			selection = null;
+			if (traceMode && isShapesMode) mode = 'shapes';
+			render();
+		};
+		$('map').onchange = render;
+		$('keep').onclick = () => commit(selection, { ...get(selection), status: 'keep' });
+		$('skip').onclick = () => commit(selection, { ...get(selection), status: 'skip' });
+		$('undo').onclick = () => {
+			const before = historyList.pop();
+			changes.clear();
+			before.prev.forEach((value, k) => changes.set(k, value));
+			index = before.index;
+			mode = before.mode;
+			selection = before.selection;
+			$('visible').checked = true;
+			render();
+		};
+		$('reset').onclick = () => {
+			historyList.push({ index, mode, selection, prev: new Map(changes) });
+			for (const id of changes.keys()) if (id.startsWith(index + '/')) changes.delete(id);
+			selection = null;
+			render();
+		};
+		$('export').onclick = () => {
+			const a = document.createElement('a');
+			a.href = URL.createObjectURL(
+				new Blob(
+					[
+						JSON.stringify(
+							{ version: 1, coordinates: 'upright normalized xy', lines: kept() },
+							null,
+							2
+						)
+					],
+					{ type: 'application/json' }
+				)
+			);
+			a.download = 'felsstudio-structure-experiment.json';
+			a.click();
+			setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+		};
+		if (data.length) {
+			translate();
+			render();
+		} else document.body.textContent = 'Run structure_report.py to build this report.';
+	</script>
+</html>

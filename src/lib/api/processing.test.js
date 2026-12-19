@@ -2,6 +2,9 @@ import { beforeEach, expect, it, vi } from 'vitest';
 const auth = vi.hoisted(() => ({ handleRejection: vi.fn() }));
 vi.mock('./auth.svelte', () => ({ authState: auth }));
 import {
+	detectPhoto,
+	detectPhotoStructures,
+	segmentPhoto,
 	uploadCaptureFile,
 	getProcessingControls,
 	restartProcessing,
@@ -120,4 +123,84 @@ it('loads processing control metadata with the session cookie', async () => {
 	expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/processing/options'), {
 		credentials: 'include'
 	});
+});
+
+const settings = { confidence: 0.35, iou: 0.5, multiScale: true };
+function mockPhoto() {
+	const image = new Blob(['original'], { type: 'image/jpeg' });
+	fetch
+		.mockResolvedValueOnce({ ok: true, blob: async () => image })
+		.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 'job', status: 'queued' }) });
+	return image;
+}
+
+it('uploads the original bytes with thresholds and cancels pending photo detection', async () => {
+	const image = mockPhoto();
+	const controller = new AbortController();
+	const task = detectPhoto('blob:source', settings, controller.signal, () =>
+		queueMicrotask(() => controller.abort())
+	);
+	await expect(task).rejects.toMatchObject({ name: 'AbortError' });
+	expect(fetch).toHaveBeenNthCalledWith(
+		2,
+		expect.stringContaining('/processing/photos?confidence=0.35&iou=0.5&multiScale=true'),
+		expect.objectContaining({ body: image, method: 'POST', credentials: 'include' })
+	);
+	expect(fetch).toHaveBeenLastCalledWith(
+		expect.stringContaining('/processing/photos/job/cancel'),
+		expect.objectContaining({ method: 'POST' })
+	);
+});
+
+it.each(['completed', 'failed'])(
+	'deletes %s photo jobs after review data is read',
+	async (status) => {
+		vi.useFakeTimers();
+		try {
+			mockPhoto();
+			const result = { width: 32, height: 48, detections: [] };
+			fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ status, result }) });
+			const task = detectPhoto('blob:source', settings, new AbortController().signal, vi.fn());
+			const assertion =
+				status === 'completed'
+					? expect(task).resolves.toEqual(result)
+					: expect(task).rejects.toThrow();
+			await vi.advanceTimersByTimeAsync(1000);
+			await assertion;
+			expect(fetch).toHaveBeenLastCalledWith(
+				expect.stringContaining('/processing/photos/job'),
+				expect.objectContaining({ method: 'DELETE' })
+			);
+		} finally {
+			vi.useRealTimers();
+		}
+	}
+);
+
+it('sends positive and negative segmentation prompts on a photo job', async () => {
+	const points = [
+		[0.125, 0.5, 1],
+		[0.25, 0.75, 0]
+	];
+	mockPhoto();
+	const controller = new AbortController();
+	const task = segmentPhoto('blob:source', points, controller.signal);
+	await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+	controller.abort();
+	await expect(task).rejects.toMatchObject({ name: 'AbortError' });
+	const url = new URL(fetch.mock.calls[1][0], 'http://localhost');
+	expect(url.searchParams.get('points')).toBe(JSON.stringify(points));
+	expect(url.searchParams.has('confidence')).toBe(false);
+});
+
+it('requests depth structure detection with mode=structures on a photo job', async () => {
+	mockPhoto();
+	const controller = new AbortController();
+	const task = detectPhotoStructures('blob:source', controller.signal);
+	await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+	controller.abort();
+	await expect(task).rejects.toMatchObject({ name: 'AbortError' });
+	const url = new URL(fetch.mock.calls[1][0], 'http://localhost');
+	expect(url.searchParams.get('mode')).toBe('structures');
+	expect(url.searchParams.has('points')).toBe(false);
 });

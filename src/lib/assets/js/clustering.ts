@@ -4,16 +4,27 @@ import type {
 	TopoGpsPosition
 } from '$lib/state/topo-2d-editor-initial-state.ts';
 
-type ClusteringParams = Pick<
-	Topo2DEditorClustering,
-	| 'radius'
-	| 'minConfidence'
-	| 'maxEdgeDist'
-	| 'minAngleCos'
-	| 'maxCamDist'
-	| 'minViewSpread'
-	| 'minObservations'
->;
+export function getClusteringParams({
+	radius,
+	minConfidence,
+	maxEdgeDist,
+	minAngleCos,
+	maxCamDist,
+	minViewSpread,
+	minObservations
+}: Topo2DEditorClustering) {
+	return {
+		radius,
+		minConfidence,
+		maxEdgeDist,
+		minAngleCos,
+		maxCamDist,
+		minViewSpread,
+		minObservations
+	};
+}
+
+type ClusteringParams = ReturnType<typeof getClusteringParams>;
 type ClusteringStats = Topo2DEditorClustering['stats'];
 type CandidateCluster = {
 	anchor: Point3;

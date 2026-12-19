@@ -294,6 +294,18 @@ test('3D bolt suggestions add a route to the shared draft only after preview', a
 	await launch.click();
 	await page.getByRole('button', { name: 'Route suggestions' }).click();
 	await page.getByRole('button', { name: /Preview 1/ }).click();
+	// Exclude the four-view detections, then recover them without manual tuning.
+	const observations = page.getByRole('slider', { name: 'Min Obs' });
+	await observations.press('ArrowRight');
+	await expect(observations).toHaveValue('5');
+	await expect(page.getByRole('button', { name: 'Add route to draft' })).toHaveCount(0);
+	const adapt = page.getByRole('button', { name: 'Try adaptive filters' });
+	await adapt.click();
+	await expect(observations).toHaveValue('4');
+	await page.getByRole('button', { name: 'Restore previous filters' }).click();
+	await expect(observations).toHaveValue('5');
+	await adapt.click();
+	await page.getByRole('button', { name: /Preview 1/ }).click();
 	expect((await readDraft(page, id)).topo.routes).toHaveLength(0);
 	await page.getByRole('button', { name: 'Add route to draft' }).click();
 	await expect
