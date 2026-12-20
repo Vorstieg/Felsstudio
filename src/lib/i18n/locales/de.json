@@ -29,6 +29,28 @@
 		"traceEnd": "Endpunkt zum Nachzeichnen anklicken…",
 		"clear": "Vorschläge verwerfen"
 	},
+	"stitch": {
+		"open": "Fotos zusammenfügen",
+		"title": "Sektorfotos zusammenfügen",
+		"subtitle": "Verbindet 2–20 überlappende Wandfotos auf Felslager zu einem Gesamtbild.",
+		"addPhotos": "Fotos hinzufügen",
+		"selectedCount": "{count} Fotos gewählt (mind. 2)",
+		"dropHint": "Überlappende Wandfotos hier ablegen (30–40 % Überlappung empfohlen).",
+		"modeLabel": "Aufnahmeart",
+		"modeAuto": "Automatisch (empfohlen)",
+		"modePanorama": "Panorama (von einem Standpunkt)",
+		"modeScans": "Wandscan (entlang der Wand)",
+		"run": "Zusammenfügen",
+		"rerun": "Erneut zusammenfügen",
+		"apply": "Als Hintergrund verwenden",
+		"preview": "Zusammengesetztes Bild",
+		"stage_uploading": "Fotos werden hochgeladen…",
+		"stage_queued": "Warte auf Felslager-Worker…",
+		"stage_processing": "Fotos werden zusammengefügt…",
+		"stage_downloading": "Gesamtbild wird geladen…",
+		"stage_completed": "Fertig",
+		"error": "Zusammenfügen fehlgeschlagen. Achte auf ausreichend Überlappung."
+	},
 	"photoRoutes": {
 		"draw": "Linie vorzeichnen",
 		"redraw": "Neu vorzeichnen",

@@ -926,3 +926,63 @@ test('2D outline structures mode detects depth lines and supports 2-click guided
 		)
 		.toBe(2);
 });
+
+test('2D editor stitches multiple sector photos into one background image', async ({ page }) => {
+	const id = await seed2DDraft(page, { image2D: null, routes: [] });
+	const pngDataUrl = await page.evaluate(() => {
+		const c = document.createElement('canvas');
+		c.width = 240;
+		c.height = 120;
+		const ctx = c.getContext('2d');
+		ctx.fillStyle = '#6b7280';
+		ctx.fillRect(0, 0, 240, 120);
+		return c.toDataURL('image/jpeg', 0.9);
+	});
+	const stitchedBytes = Buffer.from(pngDataUrl.split(',')[1], 'base64');
+	let uploadedCount = 0;
+
+	await page.route('**/api/processing/photos**', async (route) => {
+		const req = route.request();
+		const url = req.url();
+		if (req.method() === 'DELETE') return route.fulfill({ status: 204 });
+		if (url.endsWith('/photos/stitch') && req.method() === 'POST') {
+			return route.fulfill({ status: 201, json: { id: 'stitch-e2e', status: 'uploading' } });
+		}
+		if (url.includes('/files/') && req.method() === 'PUT') {
+			uploadedCount++;
+			return route.fulfill({ status: 204 });
+		}
+		if (url.endsWith('/start') && req.method() === 'POST') {
+			return route.fulfill({
+				status: 202,
+				json: {
+					id: 'stitch-e2e',
+					status: 'completed',
+					progress: 100,
+					result: { width: 240, height: 120, count: uploadedCount }
+				}
+			});
+		}
+		if (url.endsWith('/image')) {
+			return route.fulfill({ status: 200, contentType: 'image/jpeg', body: stitchedBytes });
+		}
+		return route.fulfill({ status: 404 });
+	});
+
+	await page.goto('/topos/2d/editor?draft=' + id);
+	await page.getByTestId('stitch-open').click();
+	await page.getByTestId('stitch-file-input').setInputFiles([
+		{ name: 'left.jpg', mimeType: 'image/jpeg', buffer: stitchedBytes },
+		{ name: 'right.jpg', mimeType: 'image/jpeg', buffer: stitchedBytes }
+	]);
+	await page.getByTestId('stitch-run').click();
+	await expect(page.getByTestId('stitch-dimensions')).toContainText('240 × 120 px · 2');
+	await page.getByTestId('stitch-apply').click();
+
+	await expect(page.getByTestId('open-photo-crop')).toBeVisible();
+	await expect(page.getByTestId('topo-2d-canvas').locator('image').first()).toHaveAttribute(
+		'href',
+		/^data:image\/jpeg;base64,/
+	);
+	expect(uploadedCount).toBe(2);
+});

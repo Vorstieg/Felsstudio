@@ -230,6 +230,66 @@ export function detectPhotoStructures(
 	);
 }
 
+export type StitchMode = 'auto' | 'panorama' | 'scans';
+export type StitchResult = { width: number; height: number; count: number; blob: Blob };
+
+export async function stitchPhotos(
+	files: Blob[],
+	options: { stitchMode?: StitchMode; maxDimension?: number },
+	signal: AbortSignal,
+	onProgress?: (info: { stage: string; progress: number }) => void
+): Promise<StitchResult> {
+	if (files.length < 2) throw new Error('At least two photos are required');
+	const stitchMode = options.stitchMode ?? 'auto';
+	const maxDimension = options.maxDimension ?? 4096;
+	const base = '/processing/photos';
+	const created = await json<PhotoJob<{ width: number; height: number; count: number }>>(
+		`${base}/stitch`,
+		{ ...post({ stitchMode, maxDimension }), signal }
+	);
+	const path = `${base}/${encodeURIComponent(created.id)}`;
+	let job = created;
+	try {
+		for (let i = 0; i < files.length; i++) {
+			signal.throwIfAborted();
+			const file = files[i];
+			const type = ['image/jpeg', 'image/webp', 'image/png'].includes(file.type)
+				? file.type
+				: 'image/jpeg';
+			await request(`${base}/stitch/${encodeURIComponent(created.id)}/files/${i}`, {
+				method: 'PUT',
+				headers: { 'Content-Type': type },
+				body: file,
+				signal
+			});
+			onProgress?.({ stage: 'uploading', progress: Math.round(((i + 1) / files.length) * 35) });
+		}
+		job = await json<PhotoJob<{ width: number; height: number; count: number }>>(
+			`${base}/stitch/${encodeURIComponent(created.id)}/start`,
+			{ method: 'POST', signal }
+		);
+		while (job.status === 'queued' || job.status === 'processing') {
+			onProgress?.({ stage: job.status, progress: 35 + Math.round((job.progress || 0) * 0.6) });
+			signal.throwIfAborted();
+			await waitForPhoto(signal);
+			job = await json<PhotoJob<{ width: number; height: number; count: number }>>(path, {
+				signal
+			});
+		}
+		if (job.status !== 'completed' || !job.result) throw new Error('Photo stitching failed');
+		onProgress?.({ stage: 'downloading', progress: 98 });
+		const blob = await (await request(`${path}/image`, { signal })).blob();
+		onProgress?.({ stage: 'completed', progress: 100 });
+		return { ...job.result, blob };
+	} finally {
+		if (job.status === 'queued' || job.status === 'processing') {
+			void request(path + '/cancel', { method: 'POST', keepalive: true }).catch(() => {});
+		} else {
+			void request(path, { method: 'DELETE', keepalive: true }).catch(() => {});
+		}
+	}
+}
+
 async function processPhoto<T>(
 	source: string | Blob,
 	params: URLSearchParams,

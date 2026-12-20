@@ -5,6 +5,7 @@ import {
 	detectPhoto,
 	detectPhotoStructures,
 	segmentPhoto,
+	stitchPhotos,
 	uploadCaptureFile,
 	getProcessingControls,
 	restartProcessing,
@@ -203,4 +204,36 @@ it('requests depth structure detection with mode=structures on a photo job', asy
 	const url = new URL(fetch.mock.calls[1][0], 'http://localhost');
 	expect(url.searchParams.get('mode')).toBe('structures');
 	expect(url.searchParams.has('points')).toBe(false);
+});
+
+it('uploads multiple photos to stitch, downloads the stitched JPEG, and deletes the job', async () => {
+	const stitchedBlob = new Blob(['jpeg-bytes'], { type: 'image/jpeg' });
+	fetch
+		.mockResolvedValueOnce({ ok: true, json: async () => ({ id: 'stitch-1', status: 'uploading' }) })
+		.mockResolvedValueOnce({ ok: true, status: 204 })
+		.mockResolvedValueOnce({ ok: true, status: 204 })
+		.mockResolvedValueOnce({
+			ok: true,
+			json: async () => ({
+				id: 'stitch-1',
+				status: 'completed',
+				progress: 100,
+				result: { width: 2400, height: 1200, count: 2 }
+			})
+		})
+		.mockResolvedValueOnce({ ok: true, blob: async () => stitchedBlob })
+		.mockResolvedValueOnce({ ok: true, status: 204 });
+
+	const files = [
+		new Blob(['a'], { type: 'image/jpeg' }),
+		new Blob(['b'], { type: 'image/png' })
+	];
+	const res = await stitchPhotos(files, { stitchMode: 'auto' }, new AbortController().signal);
+	expect(res).toEqual({ width: 2400, height: 1200, count: 2, blob: stitchedBlob });
+	expect(fetch.mock.calls[0][0]).toContain('/processing/photos/stitch');
+	expect(fetch.mock.calls[1][0]).toContain('/processing/photos/stitch/stitch-1/files/0');
+	expect(fetch.mock.calls[2][0]).toContain('/processing/photos/stitch/stitch-1/files/1');
+	expect(fetch.mock.calls[3][0]).toContain('/processing/photos/stitch/stitch-1/start');
+	expect(fetch.mock.calls[4][0]).toContain('/processing/photos/stitch-1/image');
+	expect(fetch.mock.calls[5][1]).toMatchObject({ method: 'DELETE' });
 });

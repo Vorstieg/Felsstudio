@@ -29,6 +29,28 @@
 		"traceEnd": "Click end point to trace…",
 		"clear": "Clear suggestions"
 	},
+	"stitch": {
+		"open": "Stitch photos",
+		"title": "Stitch sector photos",
+		"subtitle": "Combine 2–20 overlapping wall photos into one panorama on Felslager.",
+		"addPhotos": "Add photos",
+		"selectedCount": "{count} photos selected (min. 2)",
+		"dropHint": "Drop overlapping photos of the wall here (30–40% overlap works best).",
+		"modeLabel": "Capture style",
+		"modeAuto": "Auto (recommended)",
+		"modePanorama": "Panorama (standing in one spot)",
+		"modeScans": "Wall scan (walking along the wall)",
+		"run": "Stitch photos",
+		"rerun": "Stitch again",
+		"apply": "Use as background",
+		"preview": "Stitched result",
+		"stage_uploading": "Uploading photos…",
+		"stage_queued": "Waiting for Felslager worker…",
+		"stage_processing": "Stitching sector photos…",
+		"stage_downloading": "Loading stitched photo…",
+		"stage_completed": "Done",
+		"error": "Could not stitch photos. Make sure they overlap clearly."
+	},
 	"photoRoutes": {
 		"draw": "Draw a guide",
 		"redraw": "Redraw guide",

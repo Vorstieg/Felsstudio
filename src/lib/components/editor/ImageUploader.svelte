@@ -6,6 +6,7 @@
 		rotateImage90
 	} from '$lib/components/editor/2d/background-image-utils.ts';
 	import PhotoCropModal from '$lib/components/editor/2d/PhotoCropModal.svelte';
+	import PhotoStitchModal from '$lib/components/editor/2d/PhotoStitchModal.svelte';
 	const editorState = getTopo2DEditorState();
 	let topo = $derived(editorState.topo);
 	import { isTouchDevice } from '$lib/assets/js/mobile-utils.ts';
@@ -16,6 +17,8 @@
 	let urlInput = $state('');
 	let showUrlInput = $state(false);
 	let showCropModal = $state(false);
+	let showStitchModal = $state(false);
+	let stitchInitialFiles = $state<File[]>([]);
 	let rotating = $state(false);
 	let isDragging = $state(false);
 	let hasEstablishedCanvas = $state(false);
@@ -94,8 +97,15 @@
 	function handleDrop(event: DragEvent) {
 		event.preventDefault();
 		isDragging = false;
-		const file = event.dataTransfer?.files?.[0];
-		if (file) loadImageFile(file);
+		const files = Array.from(event.dataTransfer?.files ?? []).filter((f) =>
+			f.type.startsWith('image/')
+		);
+		if (files.length >= 2) {
+			stitchInitialFiles = files;
+			showStitchModal = true;
+			return;
+		}
+		if (files[0]) loadImageFile(files[0]);
 	}
 
 	function handleDragOver(event: DragEvent) {
@@ -275,6 +285,19 @@
 					<i class="fa-solid fa-arrow-right-arrow-left mr-2 opacity-60"></i>{$_('ui.replace_image')}
 				</button>
 				<button
+					type="button"
+					data-testid="stitch-open"
+					class="btn-secondary"
+					onclick={() => {
+						stitchInitialFiles = [];
+						showStitchModal = true;
+					}}
+					aria-label={$_('stitch.open')}
+					title={$_('stitch.open')}
+				>
+					<i class="fa-solid fa-panorama opacity-60"></i>
+				</button>
+				<button
 					class="btn-secondary"
 					onclick={() => (showUrlInput = !showUrlInput)}
 					aria-label={$_('ui.load_url')}
@@ -354,6 +377,18 @@
 					<i class="fa-solid fa-folder-open mr-2 opacity-60"></i>{$_('ui.select_file')}
 				</button>
 
+				<button
+					type="button"
+					data-testid="stitch-open"
+					class="btn-secondary"
+					onclick={() => {
+						stitchInitialFiles = [];
+						showStitchModal = true;
+					}}
+				>
+					<i class="fa-solid fa-panorama mr-2 opacity-60"></i>{$_('stitch.open')}
+				</button>
+
 				<button class="btn-secondary" onclick={() => (showUrlInput = !showUrlInput)}>
 					<i class="fa-solid fa-link mr-2 opacity-60"></i>{$_('ui.load_url')}
 				</button>
@@ -390,3 +425,18 @@
 	capture="environment"
 	hidden
 />
+
+{#if showStitchModal}
+	<PhotoStitchModal
+		initialFiles={stitchInitialFiles}
+		onApply={(dataUrl, aspectRatio) => {
+			setBackgroundImage(dataUrl, aspectRatio);
+			showStitchModal = false;
+			stitchInitialFiles = [];
+		}}
+		onClose={() => {
+			showStitchModal = false;
+			stitchInitialFiles = [];
+		}}
+	/>
+{/if}
