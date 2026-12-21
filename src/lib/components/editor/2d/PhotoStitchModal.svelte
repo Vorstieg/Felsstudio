@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { _ } from 'svelte-i18n';
-	import { stitchPhotos, type StitchMode } from '$lib/api/processing.ts';
+	import { stitchPhotos, type PhotoResult, type StitchMode } from '$lib/api/processing.ts';
 	import { loadImageFileAsDataUrl } from './background-image-utils.ts';
 
 	let {
@@ -10,7 +10,7 @@
 		onClose
 	}: {
 		initialFiles?: File[];
-		onApply: (_dataUrl: string, _aspectRatio: number) => void;
+		onApply: (_dataUrl: string, _aspectRatio: number, _photoResult?: PhotoResult) => void;
 		onClose: () => void;
 	} = $props();
 
@@ -18,13 +18,18 @@
 	let nextId = 0;
 	let photos = $state<StagedPhoto[]>([]);
 	let stitchMode = $state<StitchMode>('auto');
+	let detectBolts = $state(true);
 	let running = $state<AbortController | null>(null);
 	let progress = $state(0);
 	let stage = $state('');
 	let error = $state('');
-	let stitched = $state<{ dataUrl: string; width: number; height: number; count: number } | null>(
-		null
-	);
+	let stitched = $state<{
+		dataUrl: string;
+		width: number;
+		height: number;
+		count: number;
+		detections?: PhotoResult['detections'];
+	} | null>(null);
 	let fileInput = $state<HTMLInputElement | null>(null);
 	let isDragging = $state(false);
 
@@ -75,7 +80,7 @@
 		try {
 			const res = await stitchPhotos(
 				photos.map((p) => p.file),
-				{ stitchMode, maxDimension: 4096 },
+				{ stitchMode, maxDimension: 6000, detectBolts },
 				controller.signal,
 				(info) => {
 					stage = info.stage;
@@ -88,7 +93,13 @@
 			});
 			const { dataUrl } = await loadImageFileAsDataUrl(asFile);
 			if (controller.signal.aborted) return;
-			stitched = { dataUrl, width: res.width, height: res.height, count: res.count };
+			stitched = {
+				dataUrl,
+				width: res.width,
+				height: res.height,
+				count: res.count,
+				detections: res.detections
+			};
 		} catch (err) {
 			if (!controller.signal.aborted) {
 				error = err instanceof Error ? err.message : $_('stitch.error');
@@ -100,7 +111,10 @@
 
 	function applyResult() {
 		if (!stitched) return;
-		onApply(stitched.dataUrl, stitched.width / stitched.height);
+		const photoResult: PhotoResult | undefined = stitched.detections?.length
+			? { width: stitched.width, height: stitched.height, detections: stitched.detections }
+			: undefined;
+		onApply(stitched.dataUrl, stitched.width / stitched.height, photoResult);
 	}
 </script>
 
@@ -204,6 +218,22 @@
 				</select>
 			</div>
 
+			<label
+				class="flex cursor-pointer items-start justify-between gap-3 rounded-sm border border-black/10 bg-warm-white px-2.5 py-2"
+			>
+				<span class="min-w-0">
+					<span class="block text-xs font-medium text-near-black">{$_('stitch.detectBolts')}</span>
+					<span class="block text-[11px] text-warm-gray-500">{$_('stitch.detectBoltsHint')}</span>
+				</span>
+				<input
+					type="checkbox"
+					data-testid="stitch-detect-bolts"
+					bind:checked={detectBolts}
+					disabled={Boolean(running)}
+					class="mt-0.5 h-4 w-4 shrink-0 rounded-sm border-black/20 accent-creator-blue"
+				/>
+			</label>
+
 			{#if running}
 				<div class="flex flex-col gap-1.5 rounded-sm border border-black/10 bg-warm-white p-3">
 					<div class="flex items-center justify-between text-xs text-warm-gray-600">
@@ -230,6 +260,16 @@
 							{stitched.width} × {stitched.height} px · {stitched.count}
 						</span>
 					</div>
+					{#if stitched.detections !== undefined}
+						<p
+							data-testid="stitch-bolts-count"
+							class="text-[11px] font-medium text-creator-blue"
+						>
+							<i class="fa-solid fa-crosshairs mr-1"></i>{$_('stitch.boltsDetected', {
+								values: { count: stitched.detections.length }
+							})}
+						</p>
+					{/if}
 					<div class="flex max-h-72 items-center justify-center overflow-hidden rounded-sm bg-[#1c1b1a]">
 						<img
 							data-testid="stitch-preview-image"

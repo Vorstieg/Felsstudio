@@ -231,22 +231,44 @@ export function detectPhotoStructures(
 }
 
 export type StitchMode = 'auto' | 'panorama' | 'scans';
-export type StitchResult = { width: number; height: number; count: number; blob: Blob };
+export type StitchResult = {
+	width: number;
+	height: number;
+	count: number;
+	detections?: PhotoResult['detections'];
+	blob: Blob;
+};
 
 export async function stitchPhotos(
 	files: Blob[],
-	options: { stitchMode?: StitchMode; maxDimension?: number },
+	options: {
+		stitchMode?: StitchMode;
+		maxDimension?: number;
+		detectBolts?: boolean;
+		confidence?: number;
+	},
 	signal: AbortSignal,
 	onProgress?: (info: { stage: string; progress: number }) => void
 ): Promise<StitchResult> {
 	if (files.length < 2) throw new Error('At least two photos are required');
 	const stitchMode = options.stitchMode ?? 'auto';
-	const maxDimension = options.maxDimension ?? 4096;
+	const maxDimension = options.maxDimension ?? 6000;
+	const payload: Record<string, unknown> = { stitchMode, maxDimension };
+	if (options.detectBolts) {
+		payload.detectBolts = true;
+		if (options.confidence !== undefined) payload.confidence = options.confidence;
+	}
 	const base = '/processing/photos';
-	const created = await json<PhotoJob<{ width: number; height: number; count: number }>>(
-		`${base}/stitch`,
-		{ ...post({ stitchMode, maxDimension }), signal }
-	);
+	type StitchJobPayload = {
+		width: number;
+		height: number;
+		count: number;
+		detections?: PhotoResult['detections'];
+	};
+	const created = await json<PhotoJob<StitchJobPayload>>(`${base}/stitch`, {
+		...post(payload),
+		signal
+	});
 	const path = `${base}/${encodeURIComponent(created.id)}`;
 	let job = created;
 	try {
@@ -264,7 +286,7 @@ export async function stitchPhotos(
 			});
 			onProgress?.({ stage: 'uploading', progress: Math.round(((i + 1) / files.length) * 35) });
 		}
-		job = await json<PhotoJob<{ width: number; height: number; count: number }>>(
+		job = await json<PhotoJob<StitchJobPayload>>(
 			`${base}/stitch/${encodeURIComponent(created.id)}/start`,
 			{ method: 'POST', signal }
 		);
@@ -272,7 +294,7 @@ export async function stitchPhotos(
 			onProgress?.({ stage: job.status, progress: 35 + Math.round((job.progress || 0) * 0.6) });
 			signal.throwIfAborted();
 			await waitForPhoto(signal);
-			job = await json<PhotoJob<{ width: number; height: number; count: number }>>(path, {
+			job = await json<PhotoJob<StitchJobPayload>>(path, {
 				signal
 			});
 		}

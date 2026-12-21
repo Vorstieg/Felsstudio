@@ -1007,12 +1007,14 @@ test('2D editor stitches multiple sector photos into one background image', asyn
 	});
 	const stitchedBytes = Buffer.from(pngDataUrl.split(',')[1], 'base64');
 	let uploadedCount = 0;
+	let createBody = null;
 
 	await page.route('**/api/processing/photos**', async (route) => {
 		const req = route.request();
 		const url = req.url();
 		if (req.method() === 'DELETE') return route.fulfill({ status: 204 });
 		if (url.endsWith('/photos/stitch') && req.method() === 'POST') {
+			createBody = req.postDataJSON();
 			return route.fulfill({ status: 201, json: { id: 'stitch-e2e', status: 'uploading' } });
 		}
 		if (url.includes('/files/') && req.method() === 'PUT') {
@@ -1026,7 +1028,15 @@ test('2D editor stitches multiple sector photos into one background image', asyn
 					id: 'stitch-e2e',
 					status: 'completed',
 					progress: 100,
-					result: { width: 240, height: 120, count: uploadedCount }
+					result: {
+						width: 240,
+						height: 120,
+						count: uploadedCount,
+						detections: [
+							{ bbox: [100, 50, 120, 70], class: 'bolt', confidence: 0.91 },
+							{ bbox: [180, 20, 200, 40], class: 'anchor', confidence: 0.88 }
+						]
+					}
 				}
 			});
 		}
@@ -1042,8 +1052,10 @@ test('2D editor stitches multiple sector photos into one background image', asyn
 		{ name: 'left.jpg', mimeType: 'image/jpeg', buffer: stitchedBytes },
 		{ name: 'right.jpg', mimeType: 'image/jpeg', buffer: stitchedBytes }
 	]);
+	await expect(page.getByTestId('stitch-detect-bolts')).toBeChecked();
 	await page.getByTestId('stitch-run').click();
 	await expect(page.getByTestId('stitch-dimensions')).toContainText('240 × 120 px · 2');
+	await expect(page.getByTestId('stitch-bolts-count')).toContainText('2');
 	await page.getByTestId('stitch-apply').click();
 
 	await expect(page.getByTestId('open-photo-crop')).toBeVisible();
@@ -1051,7 +1063,11 @@ test('2D editor stitches multiple sector photos into one background image', asyn
 		'href',
 		/^data:image\/jpeg;base64,/
 	);
+	await expect(
+		page.getByTestId('topo-2d-canvas').locator('g.symbols-layer g.symbol-group')
+	).toHaveCount(2);
 	expect(uploadedCount).toBe(2);
+	expect(createBody).toEqual({ stitchMode: 'auto', maxDimension: 6000, detectBolts: true });
 });
 
 test('2D editor reads photo EXIF metadata and computes DEM terrain sun exposure', async ({

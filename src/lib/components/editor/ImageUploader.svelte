@@ -7,6 +7,7 @@
 	} from '$lib/components/editor/2d/background-image-utils.ts';
 	import PhotoCropModal from '$lib/components/editor/2d/PhotoCropModal.svelte';
 	import PhotoStitchModal from '$lib/components/editor/2d/PhotoStitchModal.svelte';
+	import { addPhotoFixpoints, photoCandidates } from '$lib/components/editor/2d/photo-geometry.ts';
 	import { readPhotoExif, type PhotoExifMetadata } from '$lib/assets/js/photo-exif.ts';
 	const editorState = getTopo2DEditorState();
 	let topo = $derived(editorState.topo);
@@ -534,8 +535,21 @@
 {#if showStitchModal}
 	<PhotoStitchModal
 		initialFiles={stitchInitialFiles}
-		onApply={(dataUrl, aspectRatio) => {
+		onApply={(dataUrl, aspectRatio, photoResult) => {
 			setBackgroundImage(dataUrl, aspectRatio);
+			if (photoResult?.detections?.length) {
+				const candidates = photoCandidates(
+					photoResult,
+					editorState.viewport,
+					editorState.topo.backgroundFit
+				);
+				if (candidates.length) {
+					editorState.commit($_('stitch.applyBolts'), (doc) => {
+						if (!Array.isArray(doc.fixPoints)) doc.fixPoints = [];
+						return addPhotoFixpoints(doc.fixPoints, candidates);
+					});
+				}
+			}
 			showStitchModal = false;
 			stitchInitialFiles = [];
 		}}
