@@ -298,7 +298,8 @@
 				><select id="file"></select
 				><button id="next">→</button><small id="meta"></small><span class="grow"></span
 				><button id="trace" aria-pressed="false"></button
-				><label id="symbolsWrap"><input id="symbols" type="checkbox" checked /> <span id="symbolsLabel"></span></label
+				><label id="symbolsWrap"
+					><input id="symbols" type="checkbox" checked /> <span id="symbolsLabel"></span></label
 				><label><input id="visible" type="checkbox" checked /> <span id="show"></span></label
 				><label><input id="map" type="checkbox" /> <span id="depthMap"></span></label>
 			</div>
@@ -515,7 +516,10 @@
 					: t('Outline experiment', 'Konturexperiment'),
 				export: t('Export kept lines', 'Auswahl exportieren'),
 				title: isShapesMode
-					? t('Do broad depth shapes recover large wall features?', 'Finden breite Tiefenformen große Felsstrukturen?')
+					? t(
+							'Do broad depth shapes recover large wall features?',
+							'Finden breite Tiefenformen große Felsstrukturen?'
+						)
 					: t('Which lines describe the wall?', 'Welche Linien zeigen die Felsstruktur?'),
 				intro: isShapesMode
 					? t(
@@ -811,9 +815,15 @@
 			if (hasSymbols && $('symbols').checked) {
 				$('legend').innerHTML =
 					'<span><i class="dot" style="background:#116a66"></i>' +
-					t('Depth geometry (corner, chimney, overhang, roof, ledge, cave, slab)', 'Tiefengeometrie (Verschneidung, Kamin, Überhang, Dach, Band, Höhle, Platte)') +
+					t(
+						'Depth geometry (corner, chimney, overhang, roof, ledge, cave, slab)',
+						'Tiefengeometrie (Verschneidung, Kamin, Überhang, Dach, Band, Höhle, Platte)'
+					) +
 					'</span><span><i class="dot" style="background:#9a6300"></i>' +
-					t('Visual cues (crack, water streak, tree, grass)', 'Visuelle Hinweise (Riss, Wasserrinne, Baum, Gras)') +
+					t(
+						'Visual cues (crack, water streak, tree, grass)',
+						'Visuelle Hinweise (Riss, Wasserrinne, Baum, Gras)'
+					) +
 					'</span>';
 			} else {
 				$('legend').textContent = '';

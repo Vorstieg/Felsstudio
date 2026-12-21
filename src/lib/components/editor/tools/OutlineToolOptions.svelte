@@ -28,6 +28,12 @@
 	} = $props();
 
 	let source = $derived(outlineTool?.state.topo.image2D);
+	let mobileModesExpanded = $state(false);
+	// On mobile, collapse the mode/style pickers automatically once a photo mode is chosen so the wall photo stays visible.
+	$effect(() => {
+		if (!outlineTool?.photoMode) mobileModesExpanded = true;
+		else mobileModesExpanded = false;
+	});
 	// The preview overlay lives in this panel. Restore normal canvas input when it closes.
 	onDestroy(() => {
 		if (outlineTool?.photoMode) outlineTool.setMode('polyline');
@@ -44,7 +50,18 @@
 
 {#if outlineTool?.id === 'outline'}
 	<ToolOptions title={$_('ui.outline_tool_options')} open={true} {onClose}>
-		<div class="flex flex-col gap-2">
+		{#if outlineTool.photoMode}
+			<button
+				type="button"
+				class="flex items-center justify-between rounded-sm bg-black/5 px-2.5 py-1.5 text-xs font-semibold text-near-black md:hidden"
+				onclick={() => (mobileModesExpanded = !mobileModesExpanded)}
+			>
+				<span>{$_('ui.drawing_mode')}: {$_(OUTLINE_MODES.find((m) => m.id === outlineTool.mode)?.labelKey ?? 'ui.outline_tool_options')}</span>
+				<i class="fa-solid {mobileModesExpanded ? 'fa-chevron-down' : 'fa-chevron-up'} text-[10px]"></i>
+			</button>
+		{/if}
+
+		<div class="flex flex-col gap-2 {outlineTool.photoMode && !mobileModesExpanded ? 'hidden md:flex' : ''}">
 			<p class="text-xs font-medium text-warm-gray-600">{$_('ui.drawing_mode')}</p>
 			<div class="grid grid-cols-4 gap-1">
 				{#each OUTLINE_MODES as mode}
@@ -95,7 +112,7 @@
 			</div>
 		{/if}
 
-		<div class="flex flex-col gap-2">
+		<div class="flex flex-col gap-2 {outlineTool.photoMode && !mobileModesExpanded ? 'hidden md:flex' : ''}">
 			<label for="outline-line-style" class="text-xs font-medium text-warm-gray-600"
 				>{$_('ui.line_style')}</label
 			>

@@ -3,6 +3,52 @@ import type { PhotoStructureGuide, PhotoStructuresResult } from '$lib/api/proces
 import { photoPlacement } from './photo-geometry.ts';
 
 export type DecodedStructureGuide = { width: number; height: number; data: Uint8Array };
+export type StructureProposal = { id: number; points: Point2D[] };
+export type CachedPhotoStructures = {
+	photoSize: { width: number; height: number };
+	guide: DecodedStructureGuide | null;
+	proposals: StructureProposal[];
+	nextId: number;
+	fit: 'cover' | 'contain';
+};
+
+const MAX_CACHE_ENTRIES = 6;
+const structuresCache = new Map<string, CachedPhotoStructures>();
+
+export function getCachedPhotoStructures(
+	source: string,
+	fit: 'cover' | 'contain' = 'contain'
+): CachedPhotoStructures | null {
+	const entry = structuresCache.get(source);
+	if (!entry || entry.fit !== fit) return null;
+	return {
+		...entry,
+		proposals: entry.proposals.map((p) => ({
+			id: p.id,
+			points: p.points.map(([x, y]): Point2D => [x, y])
+		}))
+	};
+}
+
+export function setCachedPhotoStructures(source: string, entry: CachedPhotoStructures): void {
+	if (structuresCache.has(source)) structuresCache.delete(source);
+	structuresCache.set(source, {
+		...entry,
+		proposals: entry.proposals.map((p) => ({
+			id: p.id,
+			points: p.points.map(([x, y]): Point2D => [x, y])
+		}))
+	});
+	while (structuresCache.size > MAX_CACHE_ENTRIES) {
+		const oldest = structuresCache.keys().next().value;
+		if (oldest !== undefined) structuresCache.delete(oldest);
+	}
+}
+
+export function clearCachedPhotoStructures(source?: string): void {
+	if (source === undefined) structuresCache.clear();
+	else structuresCache.delete(source);
+}
 
 type Viewport = { baseWidth: number; baseHeight: number };
 type PlacementRect = { x: number; y: number; width: number; height: number };
@@ -144,11 +190,10 @@ export function traceGuidedSpan(
 			heapN[0] = lastN;
 			let i = 0;
 			const len = heapP.length;
-			while (true) {
-				const l = (i << 1) + 1;
+			for (let l = (i << 1) + 1; l < len; l = (i << 1) + 1) {
 				const r = l + 1;
 				let m = i;
-				if (l < len && heapP[l] < heapP[m]) m = l;
+				if (heapP[l] < heapP[m]) m = l;
 				if (r < len && heapP[r] < heapP[m]) m = r;
 				if (m === i) break;
 				[heapP[i], heapP[m]] = [heapP[m], heapP[i]];

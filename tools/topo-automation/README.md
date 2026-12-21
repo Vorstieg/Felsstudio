@@ -19,16 +19,16 @@ Make an explicit local manifest for a separate, fully inspected set of photograp
 
 ```json
 [
-  {
-    "image": "example.jpg",
-    "size": [3072, 4080],
-    "verifiedComplete": true,
-    "labels": [
-      {"class": "bolt", "bbox": [183, 810, 206, 831]},
-      {"class": "anchor", "bbox": [84, 150, 128, 183]}
-    ],
-    "windows": [[0, 170, 640, 810]]
-  }
+	{
+		"image": "example.jpg",
+		"size": [3072, 4080],
+		"verifiedComplete": true,
+		"labels": [
+			{ "class": "bolt", "bbox": [183, 810, 206, 831] },
+			{ "class": "anchor", "bbox": [84, 150, 128, 183] }
+		],
+		"windows": [[0, 170, 640, 810]]
+	}
 ]
 ```
 

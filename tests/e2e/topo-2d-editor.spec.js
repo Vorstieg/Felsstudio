@@ -898,8 +898,21 @@ test('2D outline structures mode detects depth lines and supports 2-click guided
 		await page.mouse.click(x, y);
 	};
 
-	// Select and add the first proposed line
+	// Verify proposals & trace guide are cached when switching outline modes
+	await page.getByTestId('outline-mode-polyline').click();
+	await page.getByTestId('outline-mode-structures').click();
+	await expect(page.getByTestId('structure-proposal')).toHaveCount(2);
+	expect(modes).toEqual(['structures']);
+
+	// Select first proposed line, adjust a vertex handle before committing, then add
 	await clickLine(page.getByTestId('structure-hit').first());
+	const vertex = page.getByTestId('structure-vertex').first();
+	await expect(vertex).toBeVisible();
+	const vBox = await vertex.boundingBox();
+	await page.mouse.move(vBox.x + vBox.width / 2, vBox.y + vBox.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(vBox.x + vBox.width / 2 + 24, vBox.y + vBox.height / 2 + 12, { steps: 4 });
+	await page.mouse.up();
 	await page.getByTestId('structures-add').click();
 	await expect(page.getByTestId('structure-proposal')).toHaveCount(1);
 
@@ -908,13 +921,19 @@ test('2D outline structures mode detects depth lines and supports 2-click guided
 	await page.getByTestId('structures-dismiss').click();
 	await expect(page.getByTestId('structure-proposal')).toHaveCount(0);
 
-	// Use 2-click guided trace to add a second outline
+	// Use chained guided trace (3 clicks + undo + finish) to add a second outline
 	await page.getByTestId('structures-trace').click();
 	const target = page.getByTestId('structure-trace-target');
 	const box = await target.boundingBox();
 	await page.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.35);
 	await expect(page.getByTestId('structure-trace-start')).toHaveCount(1);
-	await page.mouse.click(box.x + box.width * 0.6, box.y + box.height * 0.65);
+	await page.mouse.click(box.x + box.width * 0.55, box.y + box.height * 0.5);
+	await expect(page.getByTestId('structure-trace-start')).toHaveCount(2);
+	await page.mouse.click(box.x + box.width * 0.65, box.y + box.height * 0.65);
+	await expect(page.getByTestId('structure-trace-start')).toHaveCount(3);
+	await page.getByTestId('structures-trace-undo').click();
+	await expect(page.getByTestId('structure-trace-start')).toHaveCount(2);
+	await page.getByTestId('structures-trace-finish').click();
 
 	await expect
 		.poll(() =>
@@ -925,6 +944,54 @@ test('2D outline structures mode detects depth lines and supports 2-click guided
 			}, id)
 		)
 		.toBe(2);
+
+	// Verify mobile viewport layout stays clean without horizontal overflow
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(page.getByTestId('structures-trace')).toBeVisible();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+		true
+	);
+});
+
+test('2D topo quality checks detect overlapping labels and arrange them with undo', async ({
+	page
+}) => {
+	const id = await seed2DDraft(page, {
+		routes: [
+			{
+				id: 'r1',
+				name: '',
+				type: 'sports-climbing',
+				points2D: [
+					[0.5, 0.85],
+					[0.48, 0.2]
+				]
+			},
+			{
+				id: 'r2',
+				name: 'Nordkante',
+				type: 'sports-climbing',
+				grade: { scale: 'uiaa', value: '6+' },
+				points2D: [
+					[0.502, 0.85],
+					[0.55, 0.2]
+				]
+			}
+		]
+	});
+
+	await page.goto('/topos/2d/editor?draft=' + id);
+	await expect(page.getByTestId('quality-issue-unnamed-routes')).toBeVisible();
+	await expect(page.getByTestId('quality-issue-missing-grades')).toBeVisible();
+	await expect(page.getByTestId('quality-issue-overlapping-labels')).toBeVisible();
+
+	await page.getByTestId('quality-fix-labels').click();
+	await expect(page.getByTestId('quality-issue-overlapping-labels')).toHaveCount(0);
+	await expect(page.getByTestId('layout-feedback')).toBeVisible();
+
+	// Undo restores the overlap warning
+	await page.keyboard.press('Control+z');
+	await expect(page.getByTestId('quality-issue-overlapping-labels')).toBeVisible();
 });
 
 test('2D editor stitches multiple sector photos into one background image', async ({ page }) => {
@@ -985,4 +1052,163 @@ test('2D editor stitches multiple sector photos into one background image', asyn
 		/^data:image\/jpeg;base64,/
 	);
 	expect(uploadedCount).toBe(2);
+});
+
+test('2D editor reads photo EXIF metadata and computes DEM terrain sun exposure', async ({
+	page
+}) => {
+	const id = await seed2DDraft(page, { image2D: null, routes: [] });
+
+	// Build a minimal valid JPEG and inject a synthetic APP1 EXIF segment (GPS + heading + date)
+	const baseJpegB64 = await page.evaluate(() => {
+		const c = document.createElement('canvas');
+		c.width = 160;
+		c.height = 120;
+		const ctx = c.getContext('2d');
+		ctx.fillStyle = '#78716c';
+		ctx.fillRect(0, 0, 160, 120);
+		return c.toDataURL('image/jpeg', 0.9).split(',')[1];
+	});
+	const baseJpeg = Buffer.from(baseJpegB64, 'base64');
+
+	// Build little-endian TIFF EXIF APP1 payload: 48.0°N, 16.2°E, 520m, heading 20° (-> wall 200°), 2026:06:15
+	const tiff = Buffer.alloc(320, 0);
+	tiff.write('II', 0, 'ascii');
+	tiff.writeUInt16LE(42, 2);
+	tiff.writeUInt32LE(8, 4);
+	// IFD0 at 8: 2 entries (0x8769 ExifIFD @ 60, 0x8825 GPSIFD @ 100)
+	tiff.writeUInt16LE(2, 8);
+	tiff.writeUInt16LE(0x8769, 10);
+	tiff.writeUInt16LE(4, 12);
+	tiff.writeUInt32LE(1, 14);
+	tiff.writeUInt32LE(60, 18);
+	tiff.writeUInt16LE(0x8825, 22);
+	tiff.writeUInt16LE(4, 24);
+	tiff.writeUInt32LE(1, 26);
+	tiff.writeUInt32LE(100, 30);
+	// ExifIFD at 60: 1 entry (0x9003 DateTimeOriginal @ 200)
+	tiff.writeUInt16LE(1, 60);
+	tiff.writeUInt16LE(0x9003, 62);
+	tiff.writeUInt16LE(2, 64);
+	tiff.writeUInt32LE(20, 66);
+	tiff.writeUInt32LE(200, 70);
+	tiff.write('2026:06:15 10:30:00\0', 200, 'ascii');
+	// GPSIFD at 100: 6 entries (LatRef, Lat, LngRef, Lng, Alt, ImgDir)
+	tiff.writeUInt16LE(6, 100);
+	const writeEntry = (idx, tag, type, count, val) => {
+		const o = 102 + idx * 12;
+		tiff.writeUInt16LE(tag, o);
+		tiff.writeUInt16LE(type, o + 2);
+		tiff.writeUInt32LE(count, o + 4);
+		tiff.writeUInt32LE(val, o + 8);
+	};
+	writeEntry(0, 0x0001, 2, 2, 0x004e); // 'N\0'
+	writeEntry(1, 0x0002, 5, 3, 224); // Lat DMS
+	writeEntry(2, 0x0003, 2, 2, 0x0045); // 'E\0'
+	writeEntry(3, 0x0004, 5, 3, 248); // Lng DMS
+	writeEntry(4, 0x0006, 5, 1, 272); // Alt
+	writeEntry(5, 0x0011, 5, 1, 280); // ImgDirection
+	// Lat 48° 0' 0"
+	tiff.writeUInt32LE(48, 224);
+	tiff.writeUInt32LE(1, 228);
+	tiff.writeUInt32LE(0, 232);
+	tiff.writeUInt32LE(1, 236);
+	tiff.writeUInt32LE(0, 240);
+	tiff.writeUInt32LE(1, 244);
+	// Lng 16° 12' 0" = 16.2°
+	tiff.writeUInt32LE(16, 248);
+	tiff.writeUInt32LE(1, 252);
+	tiff.writeUInt32LE(12, 256);
+	tiff.writeUInt32LE(1, 260);
+	tiff.writeUInt32LE(0, 264);
+	tiff.writeUInt32LE(1, 268);
+	// Alt 520m
+	tiff.writeUInt32LE(520, 272);
+	tiff.writeUInt32LE(1, 276);
+	// ImgDirection 20° -> wallAzimuth 200°
+	tiff.writeUInt32LE(20, 280);
+	tiff.writeUInt32LE(1, 284);
+
+	const app1Payload = Buffer.concat([Buffer.from('Exif\0\0', 'ascii'), tiff]);
+	const app1Header = Buffer.alloc(4);
+	app1Header.writeUInt16BE(0xffe1, 0);
+	app1Header.writeUInt16BE(app1Payload.length + 2, 2);
+	const jpegWithExif = Buffer.concat([
+		baseJpeg.subarray(0, 2),
+		app1Header,
+		app1Payload,
+		baseJpeg.subarray(2)
+	]);
+
+	// Generate a synthetic 512x512 Terrarium DEM PNG tile sloping down toward the South (higher in North)
+	const tileB64 = await page.evaluate(() => {
+		const c = document.createElement('canvas');
+		c.width = 512;
+		c.height = 512;
+		const ctx = c.getContext('2d');
+		const img = ctx.createImageData(512, 512);
+		for (let y = 0; y < 512; y++) {
+			// Elevation decreases from 900m at y=0 (North) to 388m at y=511 (South)
+			const elev = 900 - y;
+			const v = elev + 32768;
+			const r = Math.floor(v / 256);
+			const g = Math.floor(v) % 256;
+			for (let x = 0; x < 512; x++) {
+				const idx = (y * 512 + x) * 4;
+				img.data[idx] = r;
+				img.data[idx + 1] = g;
+				img.data[idx + 2] = 0;
+				img.data[idx + 3] = 255;
+			}
+		}
+		ctx.putImageData(img, 0, 0);
+		return c.toDataURL('image/png').split(',')[1];
+	});
+	const tilePng = Buffer.from(tileB64, 'base64');
+
+	await page.route('https://tiles.mapterhorn.com/**', (route) =>
+		route.fulfill({ status: 200, contentType: 'image/png', body: tilePng })
+	);
+
+	await page.goto('/topos/2d/editor?draft=' + id);
+	await page.getByTestId('background-file-input').setInputFiles({
+		name: 'wall.jpg',
+		mimeType: 'image/jpeg',
+		buffer: jpegWithExif
+	});
+
+	await expect(page.getByTestId('exif-banner')).toBeVisible();
+	await expect(page.getByTestId('exif-banner')).toContainText('48.00000, 16.20000');
+	await expect(page.getByTestId('exif-banner')).toContainText('200°');
+	await expect(page.getByTestId('exif-banner')).toContainText('2026-06-15');
+
+	await page.getByTestId('exif-apply').click();
+	await expect(page.getByTestId('compute-terrain-sun')).toBeEnabled();
+
+	await page.getByTestId('compute-terrain-sun').click();
+	await expect(page.getByTestId('terrain-sun-results')).toBeVisible();
+	await expect(page.getByTestId('terrain-sun-results')).toContainText('180°');
+	await expect(page.getByTestId('terrain-sun-results')).toContainText('Morgensonne');
+	await expect(page.getByTestId('terrain-sun-results')).toContainText('Abendsonne');
+
+	await page.getByTestId('apply-terrain-azimuth').click();
+	await page.getByTestId('apply-terrain-tags').click();
+
+	await expect
+		.poll(() =>
+			page.evaluate(async (draftId) => {
+				const { draftsState } = await import('/src/lib/state/drafts.svelte.ts');
+				const draft = await draftsState.get(draftId);
+				return {
+					wallAzimuth: draft.workspace.topo.wallAzimuth,
+					tags: draft.workspace.topo.tags,
+					date: draft.workspace.topo.date
+				};
+			}, id)
+		)
+		.toEqual({
+			wallAzimuth: 180,
+			tags: ['Morgensonne', 'Abendsonne'],
+			date: '2026-06-15'
+		});
 });

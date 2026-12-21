@@ -10,7 +10,7 @@
 		onClose
 	}: {
 		initialFiles?: File[];
-		onApply: (dataUrl: string, aspectRatio: number) => void;
+		onApply: (_dataUrl: string, _aspectRatio: number) => void;
 		onClose: () => void;
 	} = $props();
 

@@ -7,6 +7,7 @@
 	} from '$lib/components/editor/2d/background-image-utils.ts';
 	import PhotoCropModal from '$lib/components/editor/2d/PhotoCropModal.svelte';
 	import PhotoStitchModal from '$lib/components/editor/2d/PhotoStitchModal.svelte';
+	import { readPhotoExif, type PhotoExifMetadata } from '$lib/assets/js/photo-exif.ts';
 	const editorState = getTopo2DEditorState();
 	let topo = $derived(editorState.topo);
 	import { isTouchDevice } from '$lib/assets/js/mobile-utils.ts';
@@ -21,6 +22,8 @@
 	let stitchInitialFiles = $state<File[]>([]);
 	let rotating = $state(false);
 	let isDragging = $state(false);
+	let detectedExif = $state<PhotoExifMetadata | null>(null);
+	let exifApplied = $state(false);
 	let hasEstablishedCanvas = $state(false);
 	$effect(() => {
 		if (topo.image2D) hasEstablishedCanvas = true;
@@ -63,6 +66,19 @@
 			alert($_('ui.select_image_file'));
 			return;
 		}
+		detectedExif = null;
+		exifApplied = false;
+		void file
+			.arrayBuffer()
+			.then((buf) => {
+				const parsed = readPhotoExif(buf);
+				if (parsed && (parsed.gps || parsed.wallAzimuth !== undefined || parsed.date)) {
+					detectedExif = parsed;
+				}
+			})
+			.catch(() => {
+				// Non-JPEG or unreadable EXIF is silently ignored.
+			});
 		void loadImageFileAsDataUrl(file)
 			.then(({ dataUrl, aspectRatio }) => {
 				setBackgroundImage(dataUrl, aspectRatio);
@@ -70,6 +86,32 @@
 			.catch(() => {
 				alert($_('ui.image_load_error'));
 			});
+	}
+
+	function applyDetectedExif() {
+		const exif = detectedExif;
+		if (!exif) return;
+		editorState.commit($_('exif.apply'), (doc) => {
+			let changed = false;
+			if (exif.gps) {
+				const alt =
+					exif.gps.altitude !== undefined
+						? Math.round(exif.gps.altitude)
+						: (doc.coordinates?.[2] ?? 0);
+				doc.coordinates = [exif.gps.longitude, exif.gps.latitude, alt];
+				changed = true;
+			}
+			if (exif.wallAzimuth !== undefined) {
+				doc.wallAzimuth = exif.wallAzimuth;
+				changed = true;
+			}
+			if (exif.date) {
+				doc.date = exif.date;
+				changed = true;
+			}
+			return changed;
+		});
+		exifApplied = true;
 	}
 
 	function handleUrlLoad() {
@@ -120,6 +162,8 @@
 	function removeImage() {
 		editorState.updateTopoField('image2D', null);
 		showUrlInput = false;
+		detectedExif = null;
+		exifApplied = false;
 	}
 
 	async function handleCameraCapture() {
@@ -207,6 +251,60 @@
 			</div>
 		</div>
 		<div class="mt-2 space-y-2">
+			{#if detectedExif}
+				<div
+					data-testid="exif-banner"
+					class="space-y-1.5 rounded-sm border border-creator-blue/25 bg-creator-blue/5 px-2 py-2"
+				>
+					<div class="flex items-center justify-between gap-2">
+						<span class="text-micro-data font-semibold text-near-black">
+							<i class="fa-solid fa-camera-retro mr-1 text-creator-blue"></i>{$_('exif.detected')}
+						</span>
+						<button
+							type="button"
+							data-testid="exif-dismiss"
+							onclick={() => (detectedExif = null)}
+							aria-label={$_('exif.dismiss')}
+							class="text-[10px] text-warm-gray-500 hover:text-near-black transition-none"
+						>
+							<i class="fa-solid fa-xmark"></i>
+						</button>
+					</div>
+					<div class="space-y-0.5 text-[11px] text-warm-gray-600">
+						{#if detectedExif.gps}
+							<div class="font-mono">
+								GPS: {detectedExif.gps.latitude.toFixed(5)}, {detectedExif.gps.longitude.toFixed(5)}{detectedExif
+									.gps.altitude !== undefined
+									? ` · ${Math.round(detectedExif.gps.altitude)} m`
+									: ''}
+							</div>
+						{/if}
+						{#if detectedExif.wallAzimuth !== undefined}
+							<div>
+								{$_('exif.estimatedWall')}: <strong class="text-near-black">{detectedExif.wallAzimuth}°</strong>
+							</div>
+						{/if}
+						{#if detectedExif.date}
+							<div>{$_('exif.captureDate')}: {detectedExif.date}</div>
+						{/if}
+					</div>
+					<div class="flex items-center justify-between gap-2 pt-0.5">
+						<span class="text-[10px] text-warm-gray-500 leading-tight">
+							{$_('exif.privacyStripNote')}
+						</span>
+						<button
+							type="button"
+							data-testid="exif-apply"
+							disabled={exifApplied}
+							onclick={applyDetectedExif}
+							class="shrink-0 rounded-sm bg-creator-blue px-2 py-1 text-[11px] font-semibold text-white hover:bg-creator-blue-active disabled:opacity-50 transition-none"
+						>
+							{exifApplied ? $_('exif.applied') : $_('exif.apply')}
+						</button>
+					</div>
+				</div>
+			{/if}
+
 			<div class="space-y-1 rounded-sm border border-black/10 bg-warm-white px-2 py-1.5">
 				<div class="flex items-center justify-between gap-2">
 					<label for="background-opacity" class="text-micro-data font-semibold text-warm-gray-600">
@@ -415,7 +513,14 @@
 	</div>
 {/if}
 
-<input type="file" bind:this={fileInput} onchange={handleFileSelect} accept="image/*" hidden />
+<input
+	type="file"
+	data-testid="background-file-input"
+	bind:this={fileInput}
+	onchange={handleFileSelect}
+	accept="image/*"
+	hidden
+/>
 
 <input
 	type="file"

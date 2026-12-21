@@ -24,10 +24,27 @@
 		"add": "Linie übernehmen",
 		"dismiss": "Verwerfen",
 		"addAll": "Alle übernehmen ({count})",
-		"trace": "Nachzeichnen (2 Klicks)",
-		"traceStart": "Startpunkt auf der Wand anklicken…",
-		"traceEnd": "Endpunkt zum Nachzeichnen anklicken…",
+		"trace": "Nachzeichnen (geführt)",
+		"traceStart": "Startpunkt auf der Wand antippen…",
+		"traceEnd": "Nächsten Punkt zum Nachzeichnen antippen…",
+		"traceContinue": "Weiteren Punkt antippen oder Linie abschließen.",
+		"editHint": "Weiße Punkte ziehen zum Anpassen, dann übernehmen oder verwerfen.",
 		"clear": "Vorschläge verwerfen"
+	},
+	"quality": {
+		"title": "Layout & Prüfungen",
+		"arrangeLabels": "Labels anordnen",
+		"arrangedCount": "{count} Label(s) angepasst.",
+		"alreadyClean": "Labels liegen bereits übersichtlich.",
+		"allGood": "Alle Topo-Prüfungen bestanden.",
+		"fix": "Beheben",
+		"inspect": "Prüfen",
+		"missingBackground": "Kein Hintergrundfoto geladen.",
+		"unnamedRoutes": "{count} Route(n) ohne Namen.",
+		"missingGrades": "{count} Route(n) ohne Schwierigkeitsgrad.",
+		"missingAnchors": "{count} Route(n) ohne Umlenker am Ende.",
+		"overlappingLabels": "{count} Routen-Label(s) überlappen sich.",
+		"outOfBounds": "{count} Linie(n) ragen über das Foto hinaus."
 	},
 	"stitch": {
 		"open": "Fotos zusammenfügen",
@@ -1372,5 +1389,28 @@
 		"choose_folder": "Ordner wählen",
 		"review_inbox_desc": "Eingereichte Entwürfe prüfen und freigegebene Änderungen im Felslager veröffentlichen.",
 		"captures_workspace_desc": "Drohnenaufnahmen hochladen, 3D-Rekonstruktionen starten und Ergebnisse importieren."
+	},
+	"exif": {
+		"detected": "Foto-EXIF erkannt",
+		"estimatedWall": "Geschätzte Wandrichtung",
+		"captureDate": "Aufnahmedatum",
+		"privacyStripNote": "EXIF- & GPS-Daten werden beim Veröffentlichen automatisch entfernt.",
+		"apply": "Metadaten übernehmen",
+		"applied": "Übernommen",
+		"dismiss": "Ausblenden"
+	},
+	"terrainSun": {
+		"title": "Gelände & Besonnung",
+		"compute": "Aus Gelände berechnen",
+		"computing": "Berechne…",
+		"noCoordinates": "Lade ein Foto mit GPS oder setze Koordinaten, um Sonnenstunden und Wandrichtung aus dem Höhenmodell zu berechnen.",
+		"aspect": "Ausrichtung",
+		"relief": "Höhe",
+		"applyDirection": "Richtung übernehmen",
+		"summer": "Sommer",
+		"equinox": "Frühj. / Herbst",
+		"winter": "Winter",
+		"applyTags": "Tags übernehmen",
+		"error": "Höhendaten konnten nicht geladen werden."
 	}
 }

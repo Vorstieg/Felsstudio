@@ -25,9 +25,26 @@
 		"dismiss": "Dismiss",
 		"addAll": "Add all ({count})",
 		"trace": "Trace (2 clicks)",
-		"traceStart": "Click start point on the wall…",
-		"traceEnd": "Click end point to trace…",
+		"traceStart": "Tap or click start point on the wall…",
+		"traceEnd": "Tap next point to trace…",
+		"traceContinue": "Tap another point to continue, or finish the line.",
+		"editHint": "Drag white handles to adjust vertices, then add or dismiss.",
 		"clear": "Clear suggestions"
+	},
+	"quality": {
+		"title": "Layout & Checks",
+		"arrangeLabels": "Arrange labels",
+		"arrangedCount": "Adjusted {count} label(s).",
+		"alreadyClean": "Labels are already well spaced.",
+		"allGood": "All topo checks passed.",
+		"fix": "Fix",
+		"inspect": "Inspect",
+		"missingBackground": "No background photo uploaded.",
+		"unnamedRoutes": "{count} route(s) have no name.",
+		"missingGrades": "{count} route(s) have no grade.",
+		"missingAnchors": "{count} route(s) have no anchor near the top.",
+		"overlappingLabels": "{count} route label(s) overlap.",
+		"outOfBounds": "{count} line(s) extend outside the photo."
 	},
 	"stitch": {
 		"open": "Stitch photos",
@@ -1371,5 +1388,28 @@
 		"choose_folder": "Choose folder",
 		"review_inbox_desc": "Inspect submitted drafts and publish approved changes to Felslager.",
 		"captures_workspace_desc": "Upload drone captures, run 3D reconstructions, and import results."
+	},
+	"exif": {
+		"detected": "Photo EXIF detected",
+		"estimatedWall": "Est. wall direction",
+		"captureDate": "Photo date",
+		"privacyStripNote": "EXIF & GPS metadata are stripped automatically on publish.",
+		"apply": "Apply metadata",
+		"applied": "Applied",
+		"dismiss": "Dismiss"
+	},
+	"terrainSun": {
+		"title": "Terrain & Sun Exposure",
+		"compute": "Compute from terrain",
+		"computing": "Computing…",
+		"noCoordinates": "Upload a geotagged photo or set coordinates to estimate sun hours and wall aspect from the DEM.",
+		"aspect": "Aspect",
+		"relief": "relief",
+		"applyDirection": "Apply direction",
+		"summer": "Summer",
+		"equinox": "Spring / Fall",
+		"winter": "Winter",
+		"applyTags": "Apply tags",
+		"error": "Could not load terrain elevation data."
 	}
 }

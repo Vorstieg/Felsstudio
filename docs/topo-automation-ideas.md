@@ -11,14 +11,14 @@ This document collects ideas for simplifying crag and topo creation with machine
 
 ## Building blocks already in the project
 
-| Building block | Location |
-| --- | --- |
-| Bolt detection and 3D bolt placement (triangle, vertex, multiview) | Felslager processing workers, [processing.ts](../src/lib/api/processing.ts), [PROCESSING.md](../PROCESSING.md) |
-| 3D reconstruction (ODM, Meshroom, RealityScan) incl. video sampling | Felslager processing workers |
-| Mapterhorn DEM snapshot, triangle mesh and BVH in a worker | [flight-plan-terrain.md](flight-plan-terrain.md) |
-| Drone flight planning for wall captures | `CragFlightPlanPanel.svelte` |
-| BRouter track routing, MapTiler geocoding, hierarchy suggestions | `use-crag-track-editor.svelte.ts`, `crag-hierarchy-suggestions.ts` |
-| 2D topo model with `points2D`, `fixPoints`, `outlines`, `pitches` | `@vorstieg/fels-types`, `topo-2d-editor-state.svelte.ts` |
+| Building block                                                      | Location                                                                                                       |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Bolt detection and 3D bolt placement (triangle, vertex, multiview)  | Felslager processing workers, [processing.ts](../src/lib/api/processing.ts), [PROCESSING.md](../PROCESSING.md) |
+| 3D reconstruction (ODM, Meshroom, RealityScan) incl. video sampling | Felslager processing workers                                                                                   |
+| Mapterhorn DEM snapshot, triangle mesh and BVH in a worker          | [flight-plan-terrain.md](flight-plan-terrain.md)                                                               |
+| Drone flight planning for wall captures                             | `CragFlightPlanPanel.svelte`                                                                                   |
+| BRouter track routing, MapTiler geocoding, hierarchy suggestions    | `use-crag-track-editor.svelte.ts`, `crag-hierarchy-suggestions.ts`                                             |
+| 2D topo model with `points2D`, `fixPoints`, `outlines`, `pitches`   | `@vorstieg/fels-types`, `topo-2d-editor-state.svelte.ts`                                                       |
 
 ---
 
@@ -68,17 +68,17 @@ Bolts form a characteristic pattern: roughly 1.5–3 m apart, mostly vertical, e
 
 Source: `Felslager/workers/processing` (`felslager_processing/detection/runner.py`, `detection/inference/tiled_inference.py`, `models/bolt_detector_v3_yolo26s.pt`).
 
-| Aspect | Finding |
-| --- | --- |
-| Model | Ultralytics **YOLO26s**, fine-tuned (`bolt_detector_v3_yolo26s.pt`, 19.4 MiB, Git LFS) |
-| License embedded in weights | **AGPL-3.0** (Ultralytics) |
-| Classes | at least `bolt` and `anchor`; the runner maps `bolt`, `anchor`, `belay` |
-| Inference | Own batched tiled inference: 640 px tiles at native resolution, configurable overlap, confidence and NMS IoU |
-| Placement | Each detection is projected separately (camera ray → mesh triangle or vertex); one bolt seen in N images yields N hits |
-| Fusion | Done in Studio (`clustering.ts`, `ClusteringPanel.svelte`): hits → `TopoCluster` with 3D anchor, members, confidence, view spread |
-| Outputs | `project.json` (hits with image, pixel centre, crop), `detections.json` (per-image boxes, calibration), 320 px crops per hit |
-| Training | Separate `Bolt_Detector` project; this repo has no labelling or training workflow. Training data origin is not documented here |
-| Limits | Max 1,500 hits per run (large walls with many views can truncate); reconstructions may be unscaled, so distances are metric only with GPS-tagged inputs |
+| Aspect                      | Finding                                                                                                                                                 |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Model                       | Ultralytics **YOLO26s**, fine-tuned (`bolt_detector_v3_yolo26s.pt`, 19.4 MiB, Git LFS)                                                                  |
+| License embedded in weights | **AGPL-3.0** (Ultralytics)                                                                                                                              |
+| Classes                     | at least `bolt` and `anchor`; the runner maps `bolt`, `anchor`, `belay`                                                                                 |
+| Inference                   | Own batched tiled inference: 640 px tiles at native resolution, configurable overlap, confidence and NMS IoU                                            |
+| Placement                   | Each detection is projected separately (camera ray → mesh triangle or vertex); one bolt seen in N images yields N hits                                  |
+| Fusion                      | Done in Studio (`clustering.ts`, `ClusteringPanel.svelte`): hits → `TopoCluster` with 3D anchor, members, confidence, view spread                       |
+| Outputs                     | `project.json` (hits with image, pixel centre, crop), `detections.json` (per-image boxes, calibration), 320 px crops per hit                            |
+| Training                    | Separate `Bolt_Detector` project; this repo has no labelling or training workflow. Training data origin is not documented here                          |
+| Limits                      | Max 1,500 hits per run (large walls with many views can truncate); reconstructions may be unscaled, so distances are metric only with GPS-tagged inputs |
 
 Consequences for the ideas above:
 
@@ -145,14 +145,14 @@ Gains:
 
 ### 3.3 ML on the photo itself
 
-| Task | How well it works | Use |
-| --- | --- | --- |
-| Rock / vegetation / sky segmentation | Good | Wall outline, crop, skyline for pose estimation |
-| Rock features (cracks, dihedrals, roofs, arêtes, ledges) | Medium–good | Snapping guides; pitch-break suggestions at ledges |
-| Monocular depth (Depth Anything V2 **Small**) | Medium | Overhangs and roofs the DEM can't see; `Überhang`, `Regensicher` tags |
-| Chalk marks | Medium, close-up only | Line hints on popular crags |
-| Bolts / anchors | Weak from distance, good close-up | See 1.3 |
-| Route lines themselves | Not realistic | Users draw; ML assists |
+| Task                                                     | How well it works                 | Use                                                                   |
+| -------------------------------------------------------- | --------------------------------- | --------------------------------------------------------------------- |
+| Rock / vegetation / sky segmentation                     | Good                              | Wall outline, crop, skyline for pose estimation                       |
+| Rock features (cracks, dihedrals, roofs, arêtes, ledges) | Medium–good                       | Snapping guides; pitch-break suggestions at ledges                    |
+| Monocular depth (Depth Anything V2 **Small**)            | Medium                            | Overhangs and roofs the DEM can't see; `Überhang`, `Regensicher` tags |
+| Chalk marks                                              | Medium, close-up only             | Line hints on popular crags                                           |
+| Bolts / anchors                                          | Weak from distance, good close-up | See 1.3                                                               |
+| Route lines themselves                                   | Not realistic                     | Users draw; ML assists                                                |
 
 ---
 
@@ -162,11 +162,11 @@ Stitching solves the resolution problem: a grid of 3× zoom photos gives ~2 mm/p
 
 ### 4.1 Methods
 
-| Method | Capture | Strength | Weakness |
-| --- | --- | --- | --- |
-| **A. Panorama from one spot** | Stand still, rotate, 3× lens, 30–40 % overlap | Easy, no 3D, robust | Perspective from below; wide walls bend |
-| **B. Photos taken walking along the wall** | Several positions along the base | Covers long crags | Parallax: ghosting at roofs/arêtes; flat walls only |
-| **C. Front-on mosaic from the 3D model** | Any photos (drone, video, crowd) | Best topo base: no perspective, true to scale, curved walls can be unrolled | Requires reconstruction (pipeline exists) |
+| Method                                     | Capture                                       | Strength                                                                    | Weakness                                            |
+| ------------------------------------------ | --------------------------------------------- | --------------------------------------------------------------------------- | --------------------------------------------------- |
+| **A. Panorama from one spot**              | Stand still, rotate, 3× lens, 30–40 % overlap | Easy, no 3D, robust                                                         | Perspective from below; wide walls bend             |
+| **B. Photos taken walking along the wall** | Several positions along the base              | Covers long crags                                                           | Parallax: ghosting at roofs/arêtes; flat walls only |
+| **C. Front-on mosaic from the 3D model**   | Any photos (drone, video, crowd)              | Best topo base: no perspective, true to scale, curved walls can be unrolled | Requires reconstruction (pipeline exists)           |
 
 Recommendation: A for quick topos without 3D; C as a standard output of every reconstruction.
 
@@ -190,12 +190,12 @@ Recommendation: A for quick topos without 3D; C as a standard output of every re
 
 ## 5. Other unconventional sources
 
-| Idea | Source | License |
-| --- | --- | --- |
-| **Crowd reconstruction:** collect phone photos of the same wall from many users over time and feed them into the reconstruction pipeline | Own contributors | Contributor terms |
-| Wikimedia Commons crag photos as a starting point or for registration | Commons API | Per file; filter for CC0 / CC BY (CC BY-SA only if compatible) |
-| Phone LiDAR scans (iPhone Pro) for low crags | Own contributors | Own |
-| Raw ALS point clouds (better at overhangs than rasters) | Vienna open (CC BY 4.0); other states mostly on request or for a fee | Check per state |
+| Idea                                                                                                                                     | Source                                                               | License                                                        |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------- |
+| **Crowd reconstruction:** collect phone photos of the same wall from many users over time and feed them into the reconstruction pipeline | Own contributors                                                     | Contributor terms                                              |
+| Wikimedia Commons crag photos as a starting point or for registration                                                                    | Commons API                                                          | Per file; filter for CC0 / CC BY (CC BY-SA only if compatible) |
+| Phone LiDAR scans (iPhone Pro) for low crags                                                                                             | Own contributors                                                     | Own                                                            |
+| Raw ALS point clouds (better at overhangs than rasters)                                                                                  | Vienna open (CC BY 4.0); other states mostly on request or for a fee | Check per state                                                |
 
 ---
 
@@ -207,11 +207,11 @@ Recommendation: A for quick topos without 3D; C as a standard output of every re
 
 Felsverzeichnis data is published under **CC0**, and contributors grant CC0. CC0 cannot carry attribution or share-alike conditions, so third-party data falls into three groups:
 
-| Group | Sources | Rule |
-| --- | --- | --- |
-| **Storable in the dataset** | Contributor photos and drawings (CC0), own 3D reconstructions and everything computed from them, OpenBeta (CC0), Wikimedia Commons files marked CC0 / public domain | Store freely |
-| **Tools only** (attribution licenses) | Mapterhorn / BEV / state DEMs, basemap.at, GeoSphere Austria, Copernicus, EEA Natura 2000, Panoramax Etalab instances, MapTiler | Use for computation, suggestions and on-screen display with attribution. Do not store copies or traced geometry in the CC0 dataset. Simple derived facts (azimuth, wall height, sun hours, a rock-type label) are low risk. |
-| **Excluded** | OSM (ODbL), Panoramax CC BY-SA, Mapillary, Wikimedia CC BY-SA files | Display only (e.g. base map), never store derived data |
+| Group                                 | Sources                                                                                                                                                             | Rule                                                                                                                                                                                                                        |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Storable in the dataset**           | Contributor photos and drawings (CC0), own 3D reconstructions and everything computed from them, OpenBeta (CC0), Wikimedia Commons files marked CC0 / public domain | Store freely                                                                                                                                                                                                                |
+| **Tools only** (attribution licenses) | Mapterhorn / BEV / state DEMs, basemap.at, GeoSphere Austria, Copernicus, EEA Natura 2000, Panoramax Etalab instances, MapTiler                                     | Use for computation, suggestions and on-screen display with attribution. Do not store copies or traced geometry in the CC0 dataset. Simple derived facts (azimuth, wall height, sun hours, a rock-type label) are low risk. |
+| **Excluded**                          | OSM (ODbL), Panoramax CC BY-SA, Mapillary, Wikimedia CC BY-SA files                                                                                                 | Display only (e.g. base map), never store derived data                                                                                                                                                                      |
 
 Consequences for the ideas in this document:
 
@@ -226,25 +226,25 @@ Consequences for the ideas in this document:
 
 ### Allowed with attribution (commercial use included)
 
-| Source | License | Attribution | Use |
-| --- | --- | --- | --- |
-| Mapterhorn (already used) | Open, no key; per-region source licenses | "© Mapterhorn and listed DEM source contributors" + regional sources (`attribution.json` on Source Cooperative) | Pose estimation, azimuth, sun, outlines |
-| BEV ALS terrain model 1 m (DGM) and state surface models (DOM) | CC BY 4.0 | BEV / states, note modifications | Same, vegetation height, boulders |
-| swissALTI3D | swisstopo OGD | swisstopo | Swiss crags |
-| basemap.at orthophotos | CC BY 4.0 | "Datenquelle: basemap.at" + link | Wall top/base, scree, boulders |
-| GeoSphere Austria geology | CC BY 4.0 (most services) | "© GeoSphere Austria" | Rock type |
-| Copernicus Sentinel-2 / GLO-30 | Free, full, open | "Contains modified Copernicus Sentinel data [year]" | Snow, season |
-| Natura 2000 (EEA) | Free reuse incl. commercial | EEA | Access/protection warnings |
-| MapTiler Geocoding (already used) | MapTiler contract; storing results allowed | MapTiler / OSM | Place-name suggestions |
-| OpenBeta route data | CC0 (photos excluded) | Not required | Bolt counts, lengths for plausibility |
+| Source                                                         | License                                    | Attribution                                                                                                     | Use                                     |
+| -------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| Mapterhorn (already used)                                      | Open, no key; per-region source licenses   | "© Mapterhorn and listed DEM source contributors" + regional sources (`attribution.json` on Source Cooperative) | Pose estimation, azimuth, sun, outlines |
+| BEV ALS terrain model 1 m (DGM) and state surface models (DOM) | CC BY 4.0                                  | BEV / states, note modifications                                                                                | Same, vegetation height, boulders       |
+| swissALTI3D                                                    | swisstopo OGD                              | swisstopo                                                                                                       | Swiss crags                             |
+| basemap.at orthophotos                                         | CC BY 4.0                                  | "Datenquelle: basemap.at" + link                                                                                | Wall top/base, scree, boulders          |
+| GeoSphere Austria geology                                      | CC BY 4.0 (most services)                  | "© GeoSphere Austria"                                                                                           | Rock type                               |
+| Copernicus Sentinel-2 / GLO-30                                 | Free, full, open                           | "Contains modified Copernicus Sentinel data [year]"                                                             | Snow, season                            |
+| Natura 2000 (EEA)                                              | Free reuse incl. commercial                | EEA                                                                                                             | Access/protection warnings              |
+| MapTiler Geocoding (already used)                              | MapTiler contract; storing results allowed | MapTiler / OSM                                                                                                  | Place-name suggestions                  |
+| OpenBeta route data                                            | CC0 (photos excluded)                      | Not required                                                                                                    | Bolt counts, lengths for plausibility   |
 
 ### Allowed with obligations — depends on our own data license
 
-| Source | License | Catch |
-| --- | --- | --- |
-| OpenStreetMap | ODbL | Share-alike once stored and used publicly. Rendering is fine. Prefer "OSM as suggestion only, user draws own geometry". |
-| Panoramax | CC BY-SA 4.0 or Etalab 2.0 | Prefer Etalab instances. CC BY-SA backgrounds make the topo CC BY-SA. |
-| Mapillary | CC BY-SA 4.0 + terms of use | Share-alike plus logo/link requirements and restrictions. Recommend skipping. |
+| Source        | License                     | Catch                                                                                                                   |
+| ------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| OpenStreetMap | ODbL                        | Share-alike once stored and used publicly. Rendering is fine. Prefer "OSM as suggestion only, user draws own geometry". |
+| Panoramax     | CC BY-SA 4.0 or Etalab 2.0  | Prefer Etalab instances. CC BY-SA backgrounds make the topo CC BY-SA.                                                   |
+| Mapillary     | CC BY-SA 4.0 + terms of use | Share-alike plus logo/link requirements and restrictions. Recommend skipping.                                           |
 
 ### Not allowed / not advisable
 
@@ -254,14 +254,14 @@ Consequences for the ideas in this document:
 
 ### ML models and services
 
-| Component | License | Note |
-| --- | --- | --- |
-| SAM 2 / 2.1 | Apache 2.0 (incl. weights) | OK |
-| Depth Anything V2 Small | Apache 2.0 | OK |
-| Depth Anything V2 Base/Large/Giant | CC BY-NC 4.0 | Non-commercial only — avoid |
-| OpenCV | Apache 2.0 | OK |
-| Hugin / enblend | GPL | OK as separate server process |
-| Hosted APIs (e.g. Gemini) | Output usable | Use paid tier (no training on data); mention in contributor terms |
+| Component                          | License                    | Note                                                              |
+| ---------------------------------- | -------------------------- | ----------------------------------------------------------------- |
+| SAM 2 / 2.1                        | Apache 2.0 (incl. weights) | OK                                                                |
+| Depth Anything V2 Small            | Apache 2.0                 | OK                                                                |
+| Depth Anything V2 Base/Large/Giant | CC BY-NC 4.0               | Non-commercial only — avoid                                       |
+| OpenCV                             | Apache 2.0                 | OK                                                                |
+| Hugin / enblend                    | GPL                        | OK as separate server process                                     |
+| Hosted APIs (e.g. Gemini)          | Output usable              | Use paid tier (no training on data); mention in contributor terms |
 
 ---
 

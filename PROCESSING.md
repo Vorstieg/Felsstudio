@@ -138,6 +138,7 @@ undo and redo. None of these tools submits a review or publishes a topo.
    the photo and all prompts. The preview traces the exterior of the component
    containing the first click, omitting holes and detached rocks. Add the
    outline, then use the usual outline tools to edit its vertices.
+
 3. In **Photo tools → Routes**, preview lines connecting at least two placed bolts to a
    belay or abseil station. This step runs locally on accepted or manually
    placed fixpoints. Correct the points first. Check crossings, apparent gaps

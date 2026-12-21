@@ -13,12 +13,15 @@ import {
 } from './topo-asset-paths';
 import type { Topo2DEditorDocument } from '$lib/state/topo-2d-editor-initial-state';
 import type { FelsTopoDocument } from '@vorstieg/fels-types/types';
+import { stripImageExif } from './photo-exif';
 
 async function readLocalAssetBlob(url: string) {
 	const response = await fetch(url);
 	if (!response.ok) throw new Error(get(_)('editor.error_could_not_read_the_topo_background'));
-	const blob = await response.blob();
-	return { blob, mimeType: normalizeImageMimeType(blob.type, url) };
+	const rawBlob = await response.blob();
+	const mimeType = normalizeImageMimeType(rawBlob.type, url);
+	const blob = await stripImageExif(rawBlob);
+	return { blob, mimeType };
 }
 
 /** Preview URLs and inline data URIs belong to the browser and are published as standalone files. */

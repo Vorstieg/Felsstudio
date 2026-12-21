@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { decodeStructureGuide, structureLines, traceGuidedSpan } from './photo-structures.ts';
+import {
+	clearCachedPhotoStructures,
+	decodeStructureGuide,
+	getCachedPhotoStructures,
+	setCachedPhotoStructures,
+	structureLines,
+	traceGuidedSpan
+} from './photo-structures.ts';
 
 describe('photo-structures', () => {
 	it('maps upright pixel lines to normalized canvas coordinates for contain fit', () => {
@@ -63,5 +70,33 @@ describe('photo-structures', () => {
 		// Path should detour upward onto the ridge at y ~ 10/39 instead of cutting straight across y = 30/39
 		const minY = Math.min(...path.map(([, y]) => y));
 		expect(minY).toBeLessThan(0.45);
+	});
+
+	it('caches and clones proposals per photo source and fit mode', () => {
+		clearCachedPhotoStructures();
+		const entry = {
+			photoSize: { width: 800, height: 600 },
+			guide: null,
+			proposals: [
+				{
+					id: 0,
+					points: [
+						[0.1, 0.2],
+						[0.8, 0.7]
+					]
+				}
+			],
+			nextId: 1,
+			fit: 'contain'
+		};
+		setCachedPhotoStructures('photo-a', entry);
+		const hit = getCachedPhotoStructures('photo-a', 'contain');
+		expect(hit?.proposals).toHaveLength(1);
+		expect(getCachedPhotoStructures('photo-a', 'cover')).toBeNull();
+		// Mutating returned array does not corrupt cache
+		hit.proposals[0].points[0][0] = 0.99;
+		expect(getCachedPhotoStructures('photo-a', 'contain').proposals[0].points[0][0]).toBe(0.1);
+		clearCachedPhotoStructures('photo-a');
+		expect(getCachedPhotoStructures('photo-a', 'contain')).toBeNull();
 	});
 });

@@ -2,6 +2,7 @@ import type { ReviewAction } from '$lib/assets/js/review-package';
 import { workspaceNodes, type SharedDraft } from '$lib/state/shared-draft';
 import { getGeometryCenter } from '$lib/assets/js/sector-utils';
 import type { HierarchyValidationError } from '$lib/types/crag';
+import { checkTopoQuality } from './2d/topo-quality-checks';
 
 export type SubmissionCheck = {
 	id: string;
@@ -153,6 +154,24 @@ export function summarizeReviewSubmission({
 			level: 'warning',
 			messageKey: 'editor.review_check_missing_coordinates'
 		});
+	}
+
+	if (activeNode.topo?.routes?.length) {
+		for (const issue of checkTopoQuality(activeNode.topo)) {
+			if (issue.level !== 'warning') continue;
+			if (
+				['unnamed-routes', 'missing-grades', 'overlapping-labels', 'out-of-bounds'].includes(
+					issue.id
+				)
+			) {
+				checks.push({
+					id: `topo-${issue.id}`,
+					level: 'warning',
+					messageKey: issue.messageKey,
+					messageValues: issue.messageValues
+				});
+			}
+		}
 	}
 
 	const hasBlockingErrors = checks.some((check) => check.level === 'error');

@@ -1,29 +1,44 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { _ } from 'svelte-i18n';
 	import type { Point2D } from '@vorstieg/fels-types/types';
 	import { detectPhotoStructures } from '$lib/api/processing.ts';
 	import { photoPlacement } from './photo-geometry.ts';
 	import {
+		clearCachedPhotoStructures,
 		decodeStructureGuide,
+		getCachedPhotoStructures,
+		setCachedPhotoStructures,
 		structureLines,
 		traceGuidedSpan,
-		type DecodedStructureGuide
+		type DecodedStructureGuide,
+		type StructureProposal
 	} from './photo-structures.ts';
 	import PhotoOverlay from './PhotoOverlay.svelte';
 	import type { OutlineTool } from '../tools/OutlineTool.svelte.ts';
 
 	let { tool, source }: { tool: OutlineTool; source: string } = $props();
 	let editor = $derived(tool.state);
-	let proposals = $state<{ id: number; points: Point2D[] }[]>([]);
+	let fit = $derived<'cover' | 'contain'>(
+		editor.topo.backgroundFit === 'cover' ? 'cover' : 'contain'
+	);
+
+	// Restore cached proposals & trace guidance for this photo so switching tools is instant.
+	const initialCache = untrack(() =>
+		getCachedPhotoStructures(source, editor.topo.backgroundFit ?? 'contain')
+	);
+	let proposals = $state<StructureProposal[]>(initialCache?.proposals ?? []);
 	let selectedId = $state<number | null>(null);
-	let guide = $state.raw<DecodedStructureGuide | null>(null);
-	let photoSize = $state<{ width: number; height: number } | null>(null);
+	let guide = $state.raw<DecodedStructureGuide | null>(initialCache?.guide ?? null);
+	let photoSize = $state<{ width: number; height: number } | null>(initialCache?.photoSize ?? null);
 	let tracing = $state(false);
-	let traceStart = $state<Point2D | null>(null);
+	let traceSpans = $state<Point2D[][]>([]);
 	let running = $state<AbortController | null>(null);
-	let status = $state<'hint' | 'processing' | 'review' | 'empty' | 'error'>('hint');
-	let nextId = 0;
+	let status = $state<'hint' | 'processing' | 'review' | 'empty' | 'error'>(
+		initialCache && (initialCache.proposals.length || initialCache.guide) ? 'review' : 'hint'
+	);
+	let nextId = initialCache?.nextId ?? 0;
+	let dragVertex = $state<{ proposalId: number; index: number; pointerId: number } | null>(null);
 
 	let locked = $derived(
 		!editor.ui.layers.background.visible ||
@@ -38,6 +53,19 @@
 		)
 	);
 	let selected = $derived(proposals.find((p) => p.id === selectedId) ?? null);
+	let tracePoints = $derived(traceSpans.flat());
+	let traceLast = $derived(traceSpans.at(-1)?.at(-1) ?? null);
+
+	function syncCache() {
+		if (!photoSize) return;
+		setCachedPhotoStructures(source, {
+			photoSize: $state.snapshot(photoSize),
+			guide,
+			proposals: $state.snapshot(proposals),
+			nextId,
+			fit
+		});
+	}
 
 	function cancel() {
 		running?.abort();
@@ -52,8 +80,10 @@
 		guide = null;
 		photoSize = null;
 		tracing = false;
-		traceStart = null;
+		traceSpans = [];
+		dragVertex = null;
 		status = 'hint';
+		clearCachedPhotoStructures(source);
 	}
 
 	onDestroy(() => running?.abort());
@@ -64,7 +94,8 @@
 		running = request;
 		selectedId = null;
 		tracing = false;
-		traceStart = null;
+		traceSpans = [];
+		dragVertex = null;
 		status = 'processing';
 		try {
 			const result = await detectPhotoStructures(source, request.signal);
@@ -75,6 +106,7 @@
 				(points) => ({ id: nextId++, points })
 			);
 			status = proposals.length || guide ? 'review' : 'empty';
+			syncCache();
 		} catch {
 			if (!request.signal.aborted) status = 'error';
 		} finally {
@@ -87,12 +119,14 @@
 		tool.commitPhotoOutline($state.snapshot(selected.points));
 		proposals = proposals.filter((p) => p.id !== selected.id);
 		selectedId = null;
+		syncCache();
 	}
 
 	function dismissSelected() {
 		if (!selected) return;
 		proposals = proposals.filter((p) => p.id !== selected.id);
 		selectedId = null;
+		syncCache();
 	}
 
 	function addAll() {
@@ -102,35 +136,83 @@
 		}
 		proposals = [];
 		selectedId = null;
+		syncCache();
 	}
 
 	function toggleTrace() {
 		if (!guide) return;
 		tracing = !tracing;
-		traceStart = null;
+		traceSpans = [];
 		selectedId = null;
+		dragVertex = null;
 	}
 
-	function handleTraceClick(event: PointerEvent & { currentTarget: SVGRectElement }) {
-		if (event.button !== 0 || locked || !tracing || !guide) return;
-		const matrix = event.currentTarget.getScreenCTM();
-		if (!matrix) return;
+	function toNormalizedCanvasPoint(event: PointerEvent, element: SVGGraphicsElement): Point2D | null {
+		const matrix = element.getScreenCTM();
+		if (!matrix) return null;
 		const pt = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
 		const { baseWidth, baseHeight } = editor.viewport;
-		const norm: Point2D = [
+		return [
 			Math.min(1, Math.max(0, Math.max(rect.x, Math.min(rect.x + rect.width, pt.x)) / baseWidth)),
 			Math.min(1, Math.max(0, Math.max(rect.y, Math.min(rect.y + rect.height, pt.y)) / baseHeight))
 		];
-		if (!traceStart) {
-			traceStart = norm;
+	}
+
+	function handleTraceDown(event: PointerEvent & { currentTarget: SVGRectElement }) {
+		if ((event.pointerType === 'mouse' && event.button !== 0) || !event.isPrimary) return;
+		if (locked || !tracing || !guide) return;
+		event.preventDefault();
+		const norm = toNormalizedCanvasPoint(event, event.currentTarget);
+		if (!norm) return;
+		if (!traceLast) {
+			traceSpans = [[norm]];
 			return;
 		}
-		const traced = traceGuidedSpan(guide, traceStart, norm, editor.viewport, rect);
-		traceStart = null;
-		tracing = false;
+		const traced = traceGuidedSpan(guide, traceLast, norm, editor.viewport, rect);
 		if (traced.length >= 2) {
-			tool.commitPhotoOutline(traced);
+			traceSpans = [...traceSpans, traced.slice(1)];
 		}
+	}
+
+	function undoTracePoint() {
+		if (!traceSpans.length) return;
+		traceSpans = traceSpans.slice(0, -1);
+	}
+
+	function finishTrace() {
+		if (locked || tracePoints.length < 2) return;
+		tool.commitPhotoOutline($state.snapshot(tracePoints));
+		traceSpans = [];
+		tracing = false;
+	}
+
+	function startVertexDrag(
+		event: PointerEvent & { currentTarget: SVGCircleElement },
+		proposalId: number,
+		index: number
+	) {
+		if ((event.pointerType === 'mouse' && event.button !== 0) || !event.isPrimary) return;
+		if (locked || tracing) return;
+		event.preventDefault();
+		event.stopPropagation();
+		event.currentTarget.setPointerCapture(event.pointerId);
+		dragVertex = { proposalId, index, pointerId: event.pointerId };
+	}
+
+	function moveVertexDrag(event: PointerEvent & { currentTarget: SVGCircleElement }) {
+		if (!dragVertex || dragVertex.pointerId !== event.pointerId) return;
+		event.preventDefault();
+		const norm = toNormalizedCanvasPoint(event, event.currentTarget);
+		if (!norm) return;
+		const target = proposals.find((p) => p.id === dragVertex!.proposalId);
+		if (!target) return;
+		target.points[dragVertex.index] = norm;
+	}
+
+	function endVertexDrag(event: PointerEvent) {
+		if (!dragVertex || dragVertex.pointerId !== event.pointerId) return;
+		dragVertex = null;
+		syncCache();
 	}
 
 	function polylinePoints(points: Point2D[], width: number, height: number) {
@@ -166,8 +248,8 @@
 							tabindex="0"
 							points={pts}
 							stroke="transparent"
-							stroke-width={18 / zoom}
-							style="pointer-events: stroke"
+							stroke-width={26 / zoom}
+							style="pointer-events: stroke; touch-action: none"
 							class="cursor-pointer"
 							onclick={() => (selectedId = item.id)}
 							onkeydown={(e) => {
@@ -178,17 +260,58 @@
 							}}
 						/>
 					{/if}
+					{#if active && !tracing}
+						{#each item.points as [vx, vy], vIdx}
+							<circle
+								cx={vx * width}
+								cy={vy * height}
+								r={6.5 / zoom}
+								fill="white"
+								stroke="#0075de"
+								stroke-width={2 / zoom}
+								style="pointer-events: none"
+							/>
+							<circle
+								data-testid="structure-vertex"
+								role="presentation"
+								cx={vx * width}
+								cy={vy * height}
+								r={20 / zoom}
+								fill="transparent"
+								style="pointer-events: all; touch-action: none"
+								class="cursor-move"
+								onpointerdown={(e) => startVertexDrag(e, item.id, vIdx)}
+								onpointermove={moveVertexDrag}
+								onpointerup={endVertexDrag}
+								onpointercancel={endVertexDrag}
+							/>
+						{/each}
+					{/if}
 				{/each}
-				{#if tracing && traceStart}
-					<circle
-						data-testid="structure-trace-start"
-						cx={traceStart[0] * width}
-						cy={traceStart[1] * height}
-						r={6 / zoom}
-						fill="#0075de"
-						stroke="white"
-						stroke-width={2 / zoom}
+
+				{#if tracing && tracePoints.length > 1}
+					{@const tPts = polylinePoints(tracePoints, width, height)}
+					<polyline points={tPts} stroke="white" stroke-width={5 / zoom} />
+					<polyline
+						data-testid="structure-trace-preview"
+						points={tPts}
+						stroke="#2a9d99"
+						stroke-width={3 / zoom}
 					/>
+				{/if}
+				{#if tracing}
+					{#each traceSpans as span}
+						{@const anchor = span[span.length - 1]}
+						<circle
+							data-testid="structure-trace-start"
+							cx={anchor[0] * width}
+							cy={anchor[1] * height}
+							r={6.5 / zoom}
+							fill="#0075de"
+							stroke="white"
+							stroke-width={2 / zoom}
+						/>
+					{/each}
 				{/if}
 			</g>
 			{#if tracing}
@@ -200,8 +323,10 @@
 					width={Math.min(width, rect.width)}
 					height={Math.min(height, rect.height)}
 					fill="transparent"
+					style="touch-action: none"
 					class="pointer-events-auto cursor-crosshair"
-					onpointerdown={handleTraceClick}
+					onpointerdown={handleTraceDown}
+					ondblclick={finishTrace}
 				/>
 			{/if}
 		{/snippet}
@@ -209,7 +334,15 @@
 
 	<p role="status" class="text-xs text-warm-gray-500" class:text-red-700={status === 'error'}>
 		{#if tracing}
-			{$_(traceStart ? 'structures.traceEnd' : 'structures.traceStart')}
+			{$_(
+				traceSpans.length >= 2
+					? 'structures.traceContinue'
+					: traceSpans.length === 1
+						? 'structures.traceEnd'
+						: 'structures.traceStart'
+			)}
+		{:else if selected}
+			{$_('structures.editHint')}
 		{:else}
 			{$_('structures.' + status)}
 		{/if}
@@ -217,10 +350,28 @@
 
 	{#if running}
 		<button type="button" onclick={cancel}>{$_('ui.cancel')}</button>
+	{:else if tracing}
+		<div class="grid grid-cols-2 gap-2">
+			<button
+				type="button"
+				data-testid="structures-trace-finish"
+				class="primary"
+				disabled={traceSpans.length < 2}
+				onclick={finishTrace}
+			>
+				{$_('trace.finish')}
+			</button>
+			<button
+				type="button"
+				data-testid="structures-trace-undo"
+				disabled={!traceSpans.length}
+				onclick={undoTracePoint}
+			>
+				{$_('trace.undo')}
+			</button>
+		</div>
+		<button type="button" onclick={toggleTrace}>{$_('ui.cancel')}</button>
 	{:else}
-		<button type="button" data-testid="structures-detect" class="primary" onclick={detect}>
-			{$_(proposals.length || guide ? 'structures.redetect' : 'structures.detect')}
-		</button>
 		{#if selected}
 			<div class="grid grid-cols-2 gap-2">
 				<button type="button" data-testid="structures-add" class="primary" onclick={addSelected}>
@@ -231,34 +382,47 @@
 				</button>
 			</div>
 		{/if}
-		{#if proposals.length}
-			<button type="button" data-testid="structures-add-all" onclick={addAll}>
-				{$_('structures.addAll', { values: { count: proposals.length } })}
-			</button>
-		{/if}
-		{#if guide}
+		<div class="grid grid-cols-2 gap-2">
 			<button
 				type="button"
-				data-testid="structures-trace"
-				aria-pressed={tracing}
-				onclick={toggleTrace}
+				data-testid="structures-detect"
+				class={proposals.length || guide ? '' : 'primary col-span-2'}
+				onclick={detect}
 			>
-				{$_('structures.trace')}
+				{$_(proposals.length || guide ? 'structures.redetect' : 'structures.detect')}
 			</button>
-		{/if}
-		{#if proposals.length || guide}
-			<button type="button" onclick={reset}>{$_('structures.clear')}</button>
-		{/if}
+			{#if guide}
+				<button
+					type="button"
+					data-testid="structures-trace"
+					class="primary"
+					aria-pressed={tracing}
+					onclick={toggleTrace}
+				>
+					{$_('structures.trace')}
+				</button>
+			{/if}
+			{#if proposals.length}
+				<button type="button" data-testid="structures-add-all" onclick={addAll}>
+					{$_('structures.addAll', { values: { count: proposals.length } })}
+				</button>
+			{/if}
+			{#if proposals.length || guide}
+				<button type="button" onclick={reset}>{$_('structures.clear')}</button>
+			{/if}
+		</div>
 	{/if}
 {/if}
 
 <style>
 	button {
 		background: rgba(0, 0, 0, 0.05);
-		padding: 8px;
+		padding: 10px 8px;
+		min-height: 40px;
 		font-size: 13px;
 		font-weight: 600;
 		border-radius: 2px;
+		touch-action: manipulation;
 	}
 	button:disabled {
 		opacity: 0.5;

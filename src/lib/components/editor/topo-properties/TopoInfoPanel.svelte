@@ -12,6 +12,15 @@
 	import TopoJsonEditor from './TopoJsonEditor.svelte';
 	import WallDirectionPicker from '$lib/components/ui/WallDirectionPicker.svelte';
 	import TopoLayersPanel from '$lib/components/editor/2d/TopoLayersPanel.svelte';
+	import { layoutAllTopoLabels } from '$lib/components/editor/2d/route-label-decollision.ts';
+	import { checkTopoQuality } from '$lib/components/editor/2d/topo-quality-checks.ts';
+	import {
+		analyzeSunExposure,
+		formatSolarHour,
+		loadPointTerrainSnapshot,
+		type TerrainSunAnalysis
+	} from '$lib/assets/js/terrain-sun-exposure.ts';
+	import type { TerrainSnapshot } from '$lib/assets/js/flight-plan-snapshot.ts';
 
 	type Props = {
 		showMapModal?: boolean;
@@ -39,6 +48,71 @@
 
 	let includePhotoInExport = $state(true);
 	let exporting = $state(false);
+	let layoutFeedback = $state('');
+	let terrainLoading = $state(false);
+	let terrainError = $state('');
+	let terrainSnapshot = $state<TerrainSnapshot | null>(null);
+	let terrainAnalysis = $state<TerrainSunAnalysis | null>(null);
+	let hasCoordinates = $derived(coordinates[0] !== 0 || coordinates[1] !== 0);
+
+	async function computeTerrainSun() {
+		if (!hasCoordinates || terrainLoading) return;
+		terrainLoading = true;
+		terrainError = '';
+		try {
+			const lng = coordinates[0];
+			const lat = coordinates[1];
+			const snap = await loadPointTerrainSnapshot(lng, lat);
+			terrainSnapshot = snap;
+			terrainAnalysis = analyzeSunExposure(snap, lng, lat, topo.wallAzimuth);
+		} catch (err) {
+			terrainError = err instanceof Error ? err.message : $_('terrainSun.error');
+		} finally {
+			terrainLoading = false;
+		}
+	}
+
+	function applyTerrainAzimuth() {
+		if (!terrainAnalysis) return;
+		updateTopoField('wallAzimuth', terrainAnalysis.estimatedAzimuth);
+		if (terrainSnapshot) {
+			terrainAnalysis = analyzeSunExposure(
+				terrainSnapshot,
+				terrainAnalysis.longitude,
+				terrainAnalysis.latitude,
+				terrainAnalysis.estimatedAzimuth
+			);
+		}
+	}
+
+	function applyTerrainTags() {
+		if (!terrainAnalysis || terrainAnalysis.suggestedTags.length === 0) return;
+		const suggested = terrainAnalysis.suggestedTags;
+		const sunTagSet = new Set(['Morgensonne', 'Abendsonne', 'Schattig']);
+		editorState.commit($_('terrainSun.applyTags'), (doc) => {
+			const existing = Array.isArray(doc.tags) ? doc.tags : [];
+			const filtered = existing.filter((tag) => !sunTagSet.has(tag));
+			doc.tags = [...filtered, ...suggested];
+			return true;
+		});
+	}
+
+	let qualityIssues = $derived(
+		editorState.ui.editorMode === '2d' ? checkTopoQuality(topo, editorState.viewport) : []
+	);
+
+	function arrangeLabels() {
+		let moved = 0;
+		editorState.commit($_('quality.arrangeLabels'), (doc) => {
+			const res = layoutAllTopoLabels(doc, editorState.viewport);
+			moved = res.moved;
+			return moved > 0;
+		});
+		layoutFeedback =
+			moved > 0
+				? $_('quality.arrangedCount', { values: { count: moved } })
+				: $_('quality.alreadyClean');
+	}
 
 	async function runExport(fn: ((_includeBackground: boolean) => void | Promise<void>) | null) {
 		if (!fn || exporting) return;
@@ -163,6 +237,194 @@
 			</div>
 
 			<TopoLayersPanel />
+
+			<div class="space-y-2 border-t border-black/15 pt-2.5" data-testid="terrain-sun-section">
+				<div class="flex items-center justify-between gap-2">
+					<h4 class="text-ui-label text-near-black !m-0">{$_('terrainSun.title')}</h4>
+					<button
+						type="button"
+						data-testid="compute-terrain-sun"
+						disabled={!hasCoordinates || terrainLoading}
+						onclick={computeTerrainSun}
+						class="rounded-sm border border-black/15 bg-white px-2 py-1 text-[11px] font-semibold text-near-black hover:border-creator-blue hover:text-creator-blue disabled:opacity-40 transition-none"
+					>
+						<i
+							class="fa-solid {terrainLoading
+								? 'fa-spinner fa-spin'
+								: 'fa-sun'} mr-1 opacity-70"
+						></i>{$_(terrainLoading ? 'terrainSun.computing' : 'terrainSun.compute')}
+					</button>
+				</div>
+				{#if !hasCoordinates}
+					<p class="text-micro-data text-warm-gray-500">
+						{$_('terrainSun.noCoordinates')}
+					</p>
+				{:else}
+					<p class="font-mono text-[10px] text-warm-gray-500">
+						{coordinates[1].toFixed(5)}, {coordinates[0].toFixed(5)}{coordinates[2]
+							? ` · ${Math.round(coordinates[2])} m`
+							: ''}
+					</p>
+				{/if}
+				{#if terrainError}
+					<p role="alert" class="text-micro-data text-rose-700">{terrainError}</p>
+				{/if}
+				{#if terrainAnalysis}
+					<div
+						data-testid="terrain-sun-results"
+						class="space-y-2 rounded-sm border border-black/10 bg-warm-white p-2 text-micro-data"
+					>
+						<div class="flex items-center justify-between gap-2">
+							<div class="text-warm-gray-600">
+								<span>{$_('terrainSun.aspect')}:</span>
+								<strong class="text-near-black">{terrainAnalysis.estimatedAzimuth}°</strong>
+								<span class="mx-1 opacity-40">·</span>
+								<span>{terrainAnalysis.elevationMeters} m</span>
+								{#if terrainAnalysis.wallHeightMeters > 0}
+									<span class="mx-1 opacity-40">·</span>
+									<span>~{terrainAnalysis.wallHeightMeters} m {$_('terrainSun.relief')}</span>
+								{/if}
+							</div>
+							<button
+								type="button"
+								data-testid="apply-terrain-azimuth"
+								onclick={applyTerrainAzimuth}
+								class="shrink-0 rounded-sm border border-black/15 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-near-black hover:border-creator-blue hover:text-creator-blue transition-none"
+							>
+								{$_('terrainSun.applyDirection')}
+							</button>
+						</div>
+
+						<div class="grid grid-cols-3 gap-1 text-center">
+							<div class="rounded-sm border border-black/10 bg-white px-1.5 py-1">
+								<div class="text-[10px] text-warm-gray-500">{$_('terrainSun.summer')}</div>
+								<div class="font-mono text-[11px] font-semibold text-near-black">
+									{terrainAnalysis.seasons.summer.hours}h
+								</div>
+								<div class="font-mono text-[9px] text-warm-gray-500">
+									{formatSolarHour(terrainAnalysis.seasons.summer.startHour)}–{formatSolarHour(
+										terrainAnalysis.seasons.summer.endHour
+									)}
+								</div>
+							</div>
+							<div class="rounded-sm border border-black/10 bg-white px-1.5 py-1">
+								<div class="text-[10px] text-warm-gray-500">{$_('terrainSun.equinox')}</div>
+								<div class="font-mono text-[11px] font-semibold text-near-black">
+									{terrainAnalysis.seasons.equinox.hours}h
+								</div>
+								<div class="font-mono text-[9px] text-warm-gray-500">
+									{formatSolarHour(terrainAnalysis.seasons.equinox.startHour)}–{formatSolarHour(
+										terrainAnalysis.seasons.equinox.endHour
+									)}
+								</div>
+							</div>
+							<div class="rounded-sm border border-black/10 bg-white px-1.5 py-1">
+								<div class="text-[10px] text-warm-gray-500">{$_('terrainSun.winter')}</div>
+								<div class="font-mono text-[11px] font-semibold text-near-black">
+									{terrainAnalysis.seasons.winter.hours}h
+								</div>
+								<div class="font-mono text-[9px] text-warm-gray-500">
+									{formatSolarHour(terrainAnalysis.seasons.winter.startHour)}–{formatSolarHour(
+										terrainAnalysis.seasons.winter.endHour
+									)}
+								</div>
+							</div>
+						</div>
+
+						{#if terrainAnalysis.suggestedTags.length > 0}
+							<div class="flex items-center justify-between gap-2 pt-0.5">
+								<div class="flex flex-wrap gap-1">
+									{#each terrainAnalysis.suggestedTags as tag (tag)}
+										<span
+											class="rounded-sm border border-amber-300/70 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900"
+										>
+											{tag}
+										</span>
+									{/each}
+								</div>
+								<button
+									type="button"
+									data-testid="apply-terrain-tags"
+									onclick={applyTerrainTags}
+									class="shrink-0 rounded-sm bg-creator-blue px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-creator-blue-active transition-none"
+								>
+									{$_('terrainSun.applyTags')}
+								</button>
+							</div>
+						{/if}
+
+						<p class="text-[9px] text-warm-gray-400 text-right">© Mapterhorn DEM</p>
+					</div>
+				{/if}
+			</div>
+
+			<div class="space-y-2 border-t border-black/15 pt-2.5" data-testid="topo-quality-section">
+				<div class="flex items-center justify-between gap-2">
+					<h4 class="text-ui-label text-near-black !m-0">{$_('quality.title')}</h4>
+					<button
+						type="button"
+						data-testid="arrange-labels-btn"
+						disabled={!topo.routes.length && !(topo.textLabels?.length ?? 0)}
+						onclick={arrangeLabels}
+						class="rounded-sm border border-black/15 bg-white px-2 py-1 text-[11px] font-semibold text-near-black hover:border-creator-blue hover:text-creator-blue disabled:opacity-40 transition-none"
+					>
+						<i class="fa-solid fa-wand-magic-sparkles mr-1 opacity-70"></i>{$_(
+							'quality.arrangeLabels'
+						)}
+					</button>
+				</div>
+				{#if layoutFeedback}
+					<p role="status" data-testid="layout-feedback" class="text-micro-data text-teal-700">
+						{layoutFeedback}
+					</p>
+				{/if}
+				{#if qualityIssues.length === 0}
+					<p
+						data-testid="quality-all-good"
+						class="flex items-center gap-1.5 rounded-sm bg-emerald-50/70 px-2 py-1.5 text-micro-data text-emerald-800 border border-emerald-200/70"
+					>
+						<i class="fa-solid fa-circle-check text-emerald-600"></i>
+						<span>{$_('quality.allGood')}</span>
+					</p>
+				{:else}
+					<ul class="space-y-1" data-testid="quality-issues-list">
+						{#each qualityIssues as issue (issue.id)}
+							<li
+								data-testid={'quality-issue-' + issue.id}
+								class="flex items-center justify-between gap-2 rounded-sm border px-2 py-1.5 text-micro-data {issue.level ===
+								'warning'
+									? 'border-amber-200 bg-amber-50/70 text-amber-900'
+									: 'border-black/10 bg-warm-white text-warm-gray-600'}"
+							>
+								<span class="min-w-0 leading-snug">
+									{$_(
+										issue.messageKey,
+										issue.messageValues ? { values: issue.messageValues } : undefined
+									)}
+								</span>
+								{#if issue.action === 'arrange-labels'}
+									<button
+										type="button"
+										data-testid="quality-fix-labels"
+										onclick={arrangeLabels}
+										class="shrink-0 rounded-sm bg-creator-blue px-2 py-0.5 text-[11px] font-semibold text-white"
+									>
+										{$_('quality.fix')}
+									</button>
+								{:else if issue.routeId != null}
+									<button
+										type="button"
+										onclick={() => editorState.selectObject('route', issue.routeId!)}
+										class="shrink-0 rounded-sm border border-black/15 bg-white px-2 py-0.5 text-[11px] font-semibold text-near-black hover:border-creator-blue"
+									>
+										{$_('quality.inspect')}
+									</button>
+								{/if}
+							</li>
+						{/each}
+					</ul>
+				{/if}
+			</div>
 
 			<div class="space-y-2 border-t border-black/15 pt-2.5">
 				<div class="flex items-center justify-between">
