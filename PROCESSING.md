@@ -214,5 +214,6 @@ configuration, and retain license and modification notices. Review whether
 other integrated components are covered. A worker repository alone may be
 insufficient. Section 2 covers output only when its content constitutes a
 covered work. Ordinary coordinate data from contributor-owned photos does
-not embed the program. Continue to obtain CC0 rights for the underlying
-contributions separately.
+not embed the program. Continue to obtain CC0 rights for uploaded images, 3D models,
+and bolt detection results separately (while the structured crag/route/track database
+is licensed under ODbL 1.0).

@@ -110,6 +110,13 @@
 
 	const workflows = [
 		{
+			id: 'scans',
+			name: 'scans.title',
+			description: 'scans.launcher_desc',
+			icon: 'fa-map-pin',
+			href: 'felslager/scans'
+		},
+		{
 			id: 'captures',
 			name: 'processing.captures_title',
 			description: 'editor.captures_workspace_desc',
@@ -176,7 +183,7 @@
 		{#if authState.user}
 			<section class="mt-8" aria-label={$_('editor.workflows')}>
 				<p class="text-ui-label mb-3">{$_('editor.workflows')}</p>
-				<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+				<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
 					{#each workflows as workflow}
 						<a
 							href={`${base}/${workflow.href}`}

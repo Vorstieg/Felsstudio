@@ -167,6 +167,34 @@ export type PhotoResult = {
 	}[];
 };
 
+export type PhotoFeedbackOutcome = 'accepted' | 'corrected' | 'rejected';
+
+export type PhotoFeedbackItem = {
+	outcome: PhotoFeedbackOutcome;
+	originalClass: 'bolt' | 'anchor' | 'belay';
+	finalClass: 'bolt' | 'belay' | null;
+	confidence: number;
+	originalBbox: [number, number, number, number];
+	finalBbox: [number, number, number, number] | null;
+	moved: boolean;
+	reclassified: boolean;
+};
+
+export type PhotoFeedbackPayload = {
+	version: 1;
+	license: 'CC0-1.0';
+	imageWidth: number;
+	imageHeight: number;
+	imageSha256?: string;
+	sourceKind: 'photo' | 'gap';
+	detectionOptions: {
+		confidence: number;
+		iou: number;
+		multiScale: boolean;
+	};
+	items: PhotoFeedbackItem[];
+};
+
 type PhotoJob<T> = Pick<ProcessingRun, 'id' | 'status' | 'progress'> & { result?: T };
 
 function waitForPhoto(signal: AbortSignal) {
@@ -195,6 +223,49 @@ export function detectPhoto(
 		multiScale: String(options.multiScale)
 	});
 	return processPhoto(source, params, signal, onProgress);
+}
+
+async function computeBlobSha256(blob: Blob): Promise<string | undefined> {
+	try {
+		if (typeof crypto === 'undefined' || !crypto.subtle) return undefined;
+		const raw =
+			typeof blob.arrayBuffer === 'function'
+				? await blob.arrayBuffer()
+				: await new Response(blob).arrayBuffer();
+		const bytes = new Uint8Array(raw);
+		const digest = await crypto.subtle.digest('SHA-256', bytes);
+		return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+	} catch {
+		return undefined;
+	}
+}
+
+export async function submitPhotoFeedback(
+	source: string | Blob,
+	payload: PhotoFeedbackPayload,
+	signal?: AbortSignal
+): Promise<{ id?: string }> {
+	let body: Blob;
+	if (typeof source === 'string') {
+		const image = await fetch(source, { signal });
+		if (!image.ok) throw new Error('Photo could not be loaded');
+		body = await image.blob();
+	} else {
+		body = source;
+	}
+	const imageSha256 = payload.imageSha256 ?? (await computeBlobSha256(body));
+	const metadata: PhotoFeedbackPayload = imageSha256 ? { ...payload, imageSha256 } : payload;
+	const form = new FormData();
+	form.append('metadata', JSON.stringify(metadata));
+	const ext = body.type === 'image/png' ? 'png' : body.type === 'image/webp' ? 'webp' : 'jpg';
+	form.append('image', body, `photo.${ext}`);
+	const response = await request('/processing/photos/feedback', {
+		method: 'POST',
+		body: form,
+		signal
+	});
+	if (response.status === 204) return {};
+	return response.json().catch(() => ({}));
 }
 
 export function segmentPhoto(

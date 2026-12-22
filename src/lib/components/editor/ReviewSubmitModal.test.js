@@ -47,6 +47,7 @@ describe('ReviewSubmitModal', () => {
 		expect(view.getByText('Roter Ofen')).toBeTruthy();
 		expect(view.getByText('3')).toBeTruthy();
 		expect(view.getByRole('status')).toBeTruthy();
+		expect(view.getByText(/ODbL 1\.0.*CC0 1\.0/i)).toBeTruthy();
 
 		const submitButton = view.getByRole('button', { name: /Submit now|Jetzt einreichen/i });
 		expect(submitButton).toBeEnabled();

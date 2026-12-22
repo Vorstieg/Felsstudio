@@ -45,11 +45,12 @@ describe('launcher page', () => {
 		expect(within(primary).getByRole('button', { name: /Felslager Studio/i })).toBeInTheDocument();
 
 		expect(screen.queryByRole('region', { name: 'Workflows' })).not.toBeInTheDocument();
+		expect(screen.queryByRole('link', { name: /Scan Assignments/i })).not.toBeInTheDocument();
 		expect(screen.queryByRole('link', { name: /Captures/i })).not.toBeInTheDocument();
 		expect(screen.queryByRole('link', { name: /Review Inbox/i })).not.toBeInTheDocument();
 	});
 
-	it('shows Captures and Review Inbox in Workflows when logged in', async () => {
+	it('shows Scan Assignments, Captures and Review Inbox in Workflows when logged in', async () => {
 		render(LauncherPage);
 		expect(screen.queryByRole('region', { name: 'Workflows' })).not.toBeInTheDocument();
 
@@ -57,6 +58,10 @@ describe('launcher page', () => {
 		await tick();
 
 		const workflows = screen.getByRole('region', { name: 'Workflows' });
+		expect(within(workflows).getByRole('link', { name: /Scan Assignments/i })).toHaveAttribute(
+			'href',
+			'/felslager/scans'
+		);
 		expect(within(workflows).getByRole('link', { name: /Captures/i })).toHaveAttribute(
 			'href',
 			'/felslager/captures'

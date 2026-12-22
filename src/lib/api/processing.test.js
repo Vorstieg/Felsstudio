@@ -6,6 +6,7 @@ import {
 	detectPhotoStructures,
 	segmentPhoto,
 	stitchPhotos,
+	submitPhotoFeedback,
 	uploadCaptureFile,
 	getProcessingControls,
 	restartProcessing,
@@ -236,4 +237,47 @@ it('uploads multiple photos to stitch, downloads the stitched JPEG, and deletes 
 	expect(fetch.mock.calls[3][0]).toContain('/processing/photos/stitch/stitch-1/start');
 	expect(fetch.mock.calls[4][0]).toContain('/processing/photos/stitch-1/image');
 	expect(fetch.mock.calls[5][1]).toMatchObject({ method: 'DELETE' });
+});
+
+it('submits photo bolt feedback as multipart FormData with image hash and CC0 license', async () => {
+	fetch.mockResolvedValueOnce({ ok: true, status: 201, json: async () => ({ id: 'fb-1' }) });
+	const blob = new Blob(['jpeg-bytes'], { type: 'image/jpeg' });
+	const payload = {
+		version: 1,
+		license: 'CC0-1.0',
+		imageWidth: 4000,
+		imageHeight: 3000,
+		sourceKind: 'photo',
+		detectionOptions: { confidence: 0.3, iou: 0.5, multiScale: false },
+		items: [
+			{
+				outcome: 'rejected',
+				originalClass: 'bolt',
+				finalClass: null,
+				confidence: 0.42,
+				originalBbox: [100, 200, 140, 240],
+				finalBbox: null,
+				moved: false,
+				reclassified: false
+			}
+		]
+	};
+
+	const res = await submitPhotoFeedback(blob, payload);
+	expect(res).toEqual({ id: 'fb-1' });
+	expect(fetch).toHaveBeenCalledOnce();
+	expect(fetch.mock.calls[0][0]).toContain('/processing/photos/feedback');
+	expect(fetch.mock.calls[0][1]).toMatchObject({ method: 'POST', credentials: 'include' });
+	const form = fetch.mock.calls[0][1].body;
+	expect(form).toBeInstanceOf(FormData);
+	const sentMeta = JSON.parse(form.get('metadata'));
+	expect(sentMeta).toMatchObject({
+		version: 1,
+		license: 'CC0-1.0',
+		imageWidth: 4000,
+		imageHeight: 3000,
+		items: payload.items
+	});
+	expect(sentMeta.imageSha256).toMatch(/^[a-f0-9]{64}$/);
+	expect(form.get('image')).toBeTruthy();
 });

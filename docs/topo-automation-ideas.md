@@ -203,26 +203,30 @@ Recommendation: A for quick topos without 3D; C as a standard output of every re
 
 > Verified via official-site summaries, not full license texts. Check each dataset's metadata before production use. Not legal advice.
 
-### Felsverzeichnis is CC0
+### Felsverzeichnis Licensing: ODbL 1.0 (Database) + CC0 (Media & ML)
 
-Felsverzeichnis data is published under **CC0**, and contributors grant CC0. CC0 cannot carry attribution or share-alike conditions, so third-party data falls into three groups:
+Felsverzeichnis splits its data license into two layers:
 
-| Group                                 | Sources                                                                                                                                                             | Rule                                                                                                                                                                                                                        |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Storable in the dataset**           | Contributor photos and drawings (CC0), own 3D reconstructions and everything computed from them, OpenBeta (CC0), Wikimedia Commons files marked CC0 / public domain | Store freely                                                                                                                                                                                                                |
-| **Tools only** (attribution licenses) | Mapterhorn / BEV / state DEMs, basemap.at, GeoSphere Austria, Copernicus, EEA Natura 2000, Panoramax Etalab instances, MapTiler                                     | Use for computation, suggestions and on-screen display with attribution. Do not store copies or traced geometry in the CC0 dataset. Simple derived facts (azimuth, wall height, sun hours, a rock-type label) are low risk. |
-| **Excluded**                          | OSM (ODbL), Panoramax CC BY-SA, Mapillary, Wikimedia CC BY-SA files                                                                                                 | Display only (e.g. base map), never store derived data                                                                                                                                                                      |
+- **Structured database (ODbL 1.0):** Crags, sectors, routes, grades, coordinates, approach/descent tracks (including BRouter/OSM-snapped tracks), and structured metadata are released under the **Open Database License (ODbL) 1.0**.
+- **Media & ML outputs (CC0 1.0):** Contributor photos, 3D models/reconstructions, bolt detection results, and bolt training datasets remain **CC0 1.0**.
+
+Third-party sources fall into three groups under this model:
+
+| Group                                    | Sources                                                                                                                                      | Rule                                                                                                                                                                                                                                                 |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Storable in CC0 media / ML layer**     | Contributor photos and drawings (CC0), own 3D reconstructions and bolt detection outputs, Wikimedia Commons files marked CC0 / public domain | Store freely under CC0                                                                                                                                                                                                                               |
+| **Storable in ODbL database layer**      | All CC0 sources above, OpenBeta (CC0), OpenStreetMap / BRouter-routed tracks (ODbL), MapTiler Geocoding                                      | Store in the ODbL database with required attribution (e.g., `© OpenStreetMap contributors`)                                                                                                                                                          |
+| **Tools only** (CC BY 4.0 / attribution) | Mapterhorn / BEV / state DEMs, basemap.at, GeoSphere Austria, Copernicus, EEA Natura 2000, Panoramax Etalab instances                        | Use for computation, suggestions, and on-screen display with attribution. Do not copy or trace directly into the ODbL database without an explicit ODbL waiver/permission from the provider. Simple derived facts (azimuth, sun hours) are low risk. |
+| **Excluded**                             | Panoramax CC BY-SA, Mapillary, Wikimedia CC BY-SA files, copyrighted guidebooks                                                              | Display only where permitted; never store derived data                                                                                                                                                                                               |
 
 Consequences for the ideas in this document:
 
-- **Bolts, 3D outlines, stitching (sections 1, 2.1, 2.3, 4)** rely only on contributor photos and own reconstructions → fully CC0. These are the safest and most valuable ideas.
-- **Terrain-derived map outlines, vegetation height and boulder footprints (2.2)** are adaptations of CC BY data. Show them as suggestions only, and store geometry only after the user has drawn or confirmed it against their own observation, or ask the data providers for explicit permission.
+- **Bolts, 3D outlines, stitching (sections 1, 2.1, 2.3, 4)** rely only on contributor photos and own reconstructions → **CC0**.
+- **BRouter-routed approach & descent tracks (`use-crag-track-editor.svelte.ts`)** follow OSM ways (ODbL) → **compatible with the ODbL database** as long as OSM attribution (`© OpenStreetMap contributors`) is maintained.
+- **Terrain-derived map outlines, vegetation height and boulder footprints (2.2)** are adaptations of CC BY 4.0 data (which has known compatibility friction with ODbL without an upstream waiver). Show them as suggestions only, store geometry only after the user has drawn or confirmed it against their own observation, or obtain explicit ODbL permission from the data providers.
 - **Photo placement on the terrain (3.1)** is fine: the DEM is used as a tool, and the stored results (camera pose, `points3D`, lengths) are mostly from the contributor's photo. Prefer localization against own reconstructions where available.
-- **Track provenance per field** (e.g. `source: "user" | "reconstruction" | "dem" | …`) so values derived from attribution-licensed data can be identified, removed or exported separately if needed.
-- **The bolt training dataset can be published as CC0** — a real contribution, since no open bolt dataset is known.
-
-> [!WARNING]
-> Existing feature to review: **approach tracks routed with BRouter follow OSM ways** ("follow ways" in `use-crag-track-editor.svelte.ts`). Storing these snapped geometries in a CC0 dataset makes them derived from ODbL data. Single tracks may count as insubstantial, but systematic extraction across all crags likely does not. Options: store only user-recorded GPX tracks, mark routed tracks as ODbL with provenance, or keep routed tracks out of the CC0 export. MapTiler reverse-geocoded place names (hierarchy suggestions) are also OSM-based, but single names are low risk.
+- **Track provenance per field** (e.g. `source: "user" | "osm-brouter" | "reconstruction" | "dem"`) so OSM attribution is accurate and CC BY-derived suggestions stay clearly separated.
+- **The bolt training dataset remains CC0** — a real contribution, since no open bolt dataset is known.
 
 ### Allowed with attribution (commercial use included)
 
@@ -278,13 +282,12 @@ Consequences for the ideas in this document:
 
 ## Decisions
 
-- **Data license:** CC0. Contributors grant CC0 for uploads (see [Felsverzeichnis is CC0](#felsverzeichnis-is-cc0)).
+- **Data license:** Dual-layer model — **ODbL 1.0** for the structured database (crags, sectors, routes, tracks, metadata; compatible with OSM/BRouter-routed tracks with attribution) and **CC0 1.0** for images, 3D models/reconstructions, bolt detection results, and training datasets (see [Felsverzeichnis Licensing](#felsverzeichnis-licensing-odbl-10-database--cc0-media--ml)).
 - **Bolt detector:** keep Ultralytics YOLO; **weights under AGPL-3.0 are acceptable**. Compliance: publish the detection worker source and weights under AGPL-3.0 (the worker package currently has no license file; Felslager's `package.json` says ISC). Browser inference in Studio is possible on the same terms.
-- **Training photos:** owned by the project → the bolt training dataset (images + labels) can be published, e.g. as CC0, together with contributor images granted CC0.
+- **Training photos:** owned by the project → the bolt training dataset (images + labels) can be published as CC0, together with contributor images granted CC0.
 
 ## Open questions
 
-- Contributor terms: contributors must own the photos they upload under CC0; EXIF GPS handling and stripping location from published images where not wanted.
+- Contributor terms: update contributor terms to grant **ODbL 1.0** rights for database contributions and **CC0 1.0** rights for uploaded photos, 3D models, and derived bolt detection data; clarify EXIF GPS handling and stripping location from published images where not wanted.
 - Bolt detector: training resolution (cm/pixel) of the `Bolt_Detector` dataset — needed to rescale phone photos for single-photo detection (1.3).
 - `multiview` placement: offered by Studio but rejected by the current worker runner — confirm.
-- BRouter-routed approach tracks vs. CC0 (see warning above).

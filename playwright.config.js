@@ -8,6 +8,7 @@ export default defineConfig({
 		'auth.spec.js',
 		'shared-drafts.spec.js',
 		'reviews.spec.js',
+		'scan-assignments.spec.js',
 		'flight-plan.spec.js',
 		'reconstruction.spec.js',
 		'topo-2d-editor.spec.js'

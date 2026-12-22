@@ -26,6 +26,11 @@ export type Candidate = {
 	height: number;
 	type: 'bolt' | 'belay';
 	confidence: number;
+	rawClass?: 'bolt' | 'anchor' | 'belay';
+	rawBbox?: [number, number, number, number];
+	initialX?: number;
+	initialY?: number;
+	initialType?: 'bolt' | 'belay';
 };
 
 export function photoCandidates(result: PhotoResult, viewport: Viewport, fit?: Fit): Candidate[] {
@@ -52,6 +57,7 @@ export function photoCandidates(result: PhotoResult, viewport: Viewport, fit?: F
 		const x = rect.x / viewport.baseWidth + ((x1 + x2) * sx) / 2;
 		const y = rect.y / viewport.baseHeight + ((y1 + y2) * sy) / 2;
 		if (x < 0 || x > 1 || y < 0 || y > 1) return [];
+		const mappedType: 'bolt' | 'belay' = label === 'bolt' ? 'bolt' : 'belay';
 		return [
 			{
 				id,
@@ -59,8 +65,13 @@ export function photoCandidates(result: PhotoResult, viewport: Viewport, fit?: F
 				y,
 				width: (x2 - x1) * sx,
 				height: (y2 - y1) * sy,
-				type: label === 'bolt' ? 'bolt' : 'belay',
-				confidence
+				type: mappedType,
+				confidence,
+				rawClass: label,
+				rawBbox: [x1, y1, x2, y2],
+				initialX: x,
+				initialY: y,
+				initialType: mappedType
 			}
 		];
 	});
