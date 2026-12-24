@@ -51,7 +51,10 @@
 	let saveError = $state('');
 
 	function getInitialActiveTool() {
-		return topoSession.clustering.rawHits.length > 0 ? 'ai-bolts' : '';
+		return topoSession.clustering.rawHits.length > 0 ||
+			topoSession.clustering.detectionRays.length > 0
+			? 'ai-bolts'
+			: '';
 	}
 
 	function getInitialWorkspace() {

@@ -1,5 +1,16 @@
 export type Point3 = [number, number, number];
 
+export interface DetectionRay {
+	cam_pos: Point3;
+	ray: Point3;
+	conf: number;
+	class: string;
+	img: string;
+	crop: string;
+	edge_dist: number;
+	uv?: [number, number];
+}
+
 export interface ClusteringHit {
 	pos: Point3;
 	cam_pos: Point3;

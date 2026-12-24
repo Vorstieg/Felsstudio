@@ -4,6 +4,7 @@
 	import * as THREE from 'three';
 	import { CatmullRomCurve3, Vector3, TubeGeometry } from 'three';
 	import { transformClusteringGeometry } from '$lib/assets/js/model-view.ts';
+	import { localizeDetectionRays } from '$lib/assets/js/localize-bolts.ts';
 	import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 	import { onMount, type Snippet } from 'svelte';
 	import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
@@ -103,6 +104,19 @@
 		});
 		selectedIndicesMap = new Map();
 	};
+
+	export function relocalizeDetectionRays() {
+		if (!gltfScene || !topoSession.clustering.detectionRays.length) return 0;
+		const hits = localizeDetectionRays(gltfScene, topoSession.clustering.detectionRays);
+		topoSession.clustering.rawHits = hits;
+		topoSession.clustering.initializedHits = 0;
+		if (!hits.length) {
+			topoSession.clustering.clusters = [];
+			topoSession.clustering.selectedClusterId = null;
+			topoSession.clustering.lockedClusterId = null;
+		}
+		return hits.length;
+	}
 
 	export function bakeTransforms() {
 		if (!gltfScene) return false;
@@ -349,8 +363,11 @@
 			rot[2] !== 0
 		) {
 			bakeTransforms();
+			relocalizeDetectionRays();
 			return;
 		}
+
+		relocalizeDetectionRays();
 
 		// PERSIST
 		const exporter = new GLTFExporter();
@@ -579,6 +596,21 @@
 		}));
 	});
 
+	let debugRayMembers = $derived.by(() => {
+		if (!topoSession.clustering.showDebugRays) return [];
+		const targetId =
+			topoSession.clustering.lockedClusterId ?? topoSession.clustering.selectedClusterId;
+		if (targetId === null) return [];
+		const cluster = topoSession.clustering.clusters.find((c) => c.id === targetId);
+		if (!cluster) return [];
+		return cluster.members.map((hit, idx) => ({
+			id: `${cluster.id}-ray-${idx}`,
+			camPos: hit.cam_pos,
+			hitPos: hit.pos,
+			points: [new Vector3(...hit.cam_pos), new Vector3(...hit.pos)]
+		}));
+	});
+
 	$effect(() => {
 		interaction.gltfScene = gltfScene;
 		interaction.modelPosition = topoSession.ui.modelOffset || [0, 0, 0];
@@ -587,7 +619,7 @@
 		interaction.visualClusters = visualClusters;
 	});
 
-	// Compute BVH for the loaded scene to accelerate raycasting
+	// Compute BVH for the loaded scene to accelerate raycasting, then localize any raw detection rays
 	$effect(() => {
 		if (gltfScene) {
 			gltfScene.traverse((child) => {
@@ -595,6 +627,12 @@
 					child.geometry.computeBoundsTree();
 				}
 			});
+			if (
+				topoSession.clustering.detectionRays.length > 0 &&
+				topoSession.clustering.rawHits.length === 0
+			) {
+				relocalizeDetectionRays();
+			}
 		}
 	});
 
@@ -755,6 +793,27 @@
 	{/each}
 
 	{#if activeTool === 'ai-bolts'}
+		{#each debugRayMembers as ray (ray.id)}
+			<T.Mesh renderOrder={11}>
+				<MeshLineGeometry points={ray.points} />
+				<MeshLineMaterial
+					color="#0075de"
+					width={1.5}
+					attenuate={false}
+					resolution={[$size.width, $size.height]}
+					transparent
+					opacity={0.75}
+				/>
+			</T.Mesh>
+			<T.Mesh position={ray.camPos} renderOrder={12}>
+				<T.SphereGeometry args={[0.06]} />
+				<T.MeshBasicMaterial color="#f59e0b" />
+			</T.Mesh>
+			<T.Mesh position={ray.hitPos} renderOrder={12}>
+				<T.SphereGeometry args={[0.03]} />
+				<T.MeshBasicMaterial color="#0075de" />
+			</T.Mesh>
+		{/each}
 		{#if chainPreview.length > 1}
 			<T.Mesh renderOrder={10}>
 				<MeshLineGeometry points={chainPreview.map((point) => new Vector3(...point))} />

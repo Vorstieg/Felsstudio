@@ -90,6 +90,16 @@
 			<label class="flex items-center gap-1.5 cursor-pointer group">
 				<input
 					type="checkbox"
+					bind:checked={topoSession.clustering.showDebugRays}
+					class="w-3 h-3 rounded-sm border border-black/15 text-creator-blue focus:ring-1 focus:ring-creator-blue transition-none"
+				/>
+				<span class="text-micro-data text-warm-gray-400 group-hover:text-near-black transition-none"
+					>Rays</span
+				>
+			</label>
+			<label class="flex items-center gap-1.5 cursor-pointer group">
+				<input
+					type="checkbox"
 					bind:checked={topoSession.clustering.showAnnotations}
 					class="w-3 h-3 rounded-sm border border-black/15 text-creator-blue focus:ring-1 focus:ring-creator-blue transition-none"
 				/>

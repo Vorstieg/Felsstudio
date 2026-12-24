@@ -1,6 +1,11 @@
 import { Box3, Euler, Matrix4, Quaternion, Vector3 } from 'three';
 import type { Object3D } from 'three';
-import type { ClusteringHit, Point3, TopoCluster } from '$lib/state/clustering-types.ts';
+import type {
+	ClusteringHit,
+	DetectionRay,
+	Point3,
+	TopoCluster
+} from '$lib/state/clustering-types.ts';
 
 type ModelTransform = { modelOffset: Point3; modelRotation: Point3; modelScale: Point3 };
 export function getModelMatrix(transform: ModelTransform): Matrix4 {
@@ -52,6 +57,7 @@ export function getInitialModelView(
 export function transformClusteringGeometry(
 	clustering: {
 		rawHits: ClusteringHit[];
+		detectionRays?: DetectionRay[];
 		clusters: TopoCluster[];
 		cameraPositions: Record<string, Point3>;
 	},
@@ -59,6 +65,8 @@ export function transformClusteringGeometry(
 ) {
 	const point = (position: Point3) =>
 		new Vector3(...position).applyMatrix4(matrix).toArray() as Point3;
+	const direction = (ray: Point3) =>
+		new Vector3(...ray).transformDirection(matrix).toArray() as Point3;
 	const transformed = new Map<ClusteringHit, ClusteringHit>();
 	const hit = (source: ClusteringHit) => {
 		let result = transformed.get(source);
@@ -77,6 +85,15 @@ export function transformClusteringGeometry(
 	};
 	return {
 		rawHits: clustering.rawHits.map(hit),
+		...(clustering.detectionRays
+			? {
+					detectionRays: clustering.detectionRays.map((item) => ({
+						...item,
+						cam_pos: point(item.cam_pos),
+						ray: direction(item.ray)
+					}))
+				}
+			: {}),
 		clusters: clustering.clusters.map((cluster) => ({
 			...cluster,
 			anchor: point(cluster.anchor),

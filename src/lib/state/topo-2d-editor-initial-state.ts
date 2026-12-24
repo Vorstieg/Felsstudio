@@ -1,7 +1,7 @@
 import { Vector3 } from 'three';
 import type { FixPoint, FelsTopoDocument, Route, TextLabel } from '@vorstieg/fels-types/types';
 import type { OutlineDraft } from '$lib/assets/js/outline-geometry.ts';
-import type { ClusteringHit, TopoCluster } from './clustering-types.ts';
+import type { ClusteringHit, DetectionRay, TopoCluster } from './clustering-types.ts';
 import type { TopoDrawingTarget } from './topo-drawing-target.ts';
 
 export type CustomTopoIcon = {
@@ -133,6 +133,7 @@ export interface Topo2DEditorClustering {
 	minViewSpread: number;
 	minObservations: number;
 	initializedHits: number;
+	detectionRays: DetectionRay[];
 	rawHits: ClusteringHit[];
 	clusters: TopoCluster[];
 	selectedClusterId: string | number | null;
@@ -144,6 +145,7 @@ export interface Topo2DEditorClustering {
 	showRawHits: boolean;
 	showAnnotations: boolean;
 	showCameraTrail: boolean;
+	showDebugRays: boolean;
 	stats: {
 		totalHits: number;
 		confCut: number;
@@ -218,6 +220,7 @@ export function createInitialClustering(): Topo2DEditorClustering {
 		minViewSpread: 0.4,
 		minObservations: 4,
 		initializedHits: 0,
+		detectionRays: [],
 		rawHits: [],
 		clusters: [],
 		selectedClusterId: null,
@@ -229,6 +232,7 @@ export function createInitialClustering(): Topo2DEditorClustering {
 		showRawHits: false,
 		showAnnotations: false,
 		showCameraTrail: false,
+		showDebugRays: true,
 		stats: {
 			totalHits: 0,
 			confCut: 0,

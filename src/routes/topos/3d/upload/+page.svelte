@@ -85,6 +85,7 @@
 			if (projectFile) {
 				const project = parse3DUploadProject(JSON.parse(await projectFile.text()) as unknown);
 				topoSession.clustering.rawHits = project.hits;
+				topoSession.clustering.detectionRays = project.detectionRays;
 				topoSession.clustering.cameraPositions = getUploadCameraPositions(project);
 				Object.assign(topoSession.ui, getUploadModelTransform(project, topoSession.ui.modelOffset));
 				const gpsData: typeof topoSession.clustering.gpsData = {};

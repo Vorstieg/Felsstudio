@@ -43,9 +43,9 @@ export async function downloadProcessingBundle(id: string) {
 		})
 	);
 	const project = parse3DUploadProject(JSON.parse(await files['project.json'].text()));
-	for (const hit of project.hits)
-		if (!paths.includes(validateResultPath(hit.crop)))
-			throw new Error(`Missing detection crop: ${hit.crop}`);
+	for (const item of [...project.hits, ...project.detectionRays])
+		if (!paths.includes(validateResultPath(item.crop)))
+			throw new Error(`Missing detection crop: ${item.crop}`);
 	return {
 		manifest,
 		files,
@@ -100,6 +100,7 @@ export async function importProcessingResult(id: string, sourceId?: string | nul
 		const editor = createTopo2DEditorState();
 		await loadGlbIntoEditorState(files['model.glb'], editor);
 		editor.clustering.rawHits = project.hits;
+		editor.clustering.detectionRays = project.detectionRays;
 		editor.clustering.cameraPositions = getUploadCameraPositions(project);
 		Object.assign(editor.ui, getUploadModelTransform(project, editor.ui.modelOffset));
 		editor.ui.name = project.name || resultId;
@@ -116,10 +117,10 @@ export async function importProcessingResult(id: string, sourceId?: string | nul
 			};
 		}
 		const crops: Record<string, string> = {};
-		for (const hit of project.hits) {
-			const url = processingCropSource(id, hit.crop);
-			crops[hit.crop] = url;
-			crops[hit.crop.toLowerCase()] = url;
+		for (const item of [...project.hits, ...project.detectionRays]) {
+			const url = processingCropSource(id, item.crop);
+			crops[item.crop] = url;
+			crops[item.crop.toLowerCase()] = url;
 		}
 		editor.clustering.cropsMap = crops;
 		topoDraftAdapter(editor, '3d').capture(draft);

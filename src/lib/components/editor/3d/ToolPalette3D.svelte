@@ -41,7 +41,7 @@
 			id: 'ai-bolts',
 			icon: 'fa-wand-magic-sparkles',
 			label: $_('ui.ai-bolts'),
-			hidden: !(clustering.rawHits.length > 0),
+			hidden: !(clustering.rawHits.length > 0 || clustering.detectionRays.length > 0),
 			onSelect: () => {
 				drawingTarget = null;
 			}

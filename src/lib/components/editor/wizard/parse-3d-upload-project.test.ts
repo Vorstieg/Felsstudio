@@ -31,7 +31,12 @@ describe('parse3DUploadProject', () => {
 	});
 
 	it('accepts a project without detection data', () => {
-		expect(parse3DUploadProject({ name: 'Wall' })).toEqual({ name: 'Wall', hits: [], gps: [] });
+		expect(parse3DUploadProject({ name: 'Wall' })).toEqual({
+			name: 'Wall',
+			hits: [],
+			detectionRays: [],
+			gps: []
+		});
 	});
 
 	it('rejects malformed data before it enters clustering state', () => {
