@@ -102,9 +102,7 @@ function parseDetectionRay(value: unknown, index: number): DetectionRay {
 		img: value.img,
 		crop: value.crop,
 		edge_dist: optionalNumber(value.edge_dist, 0, `${label} edge_dist`),
-		...(Array.isArray(value.uv) &&
-		value.uv.length === 2 &&
-		value.uv.every(isFiniteNumber)
+		...(Array.isArray(value.uv) && value.uv.length === 2 && value.uv.every(isFiniteNumber)
 			? { uv: [value.uv[0], value.uv[1]] as [number, number] }
 			: {})
 	};

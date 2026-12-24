@@ -56,10 +56,7 @@ describe('localizeDetectionRays', () => {
 
 	it('reveals surfaces behind cut foreground geometry on re-projection', () => {
 		const scene = new THREE.Group();
-		const foreground = new THREE.Mesh(
-			new THREE.PlaneGeometry(2, 2),
-			new THREE.MeshBasicMaterial()
-		);
+		const foreground = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial());
 		foreground.position.set(0, 0, 3);
 		const wall = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial());
 		wall.position.set(0, 0, 8);
