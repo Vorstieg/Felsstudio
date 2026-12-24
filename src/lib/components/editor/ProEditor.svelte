@@ -73,6 +73,22 @@
 	let isDrawingLasso = $state(false);
 	let isShiftPressed = $state(false);
 
+	function checkWebGL2Available(): boolean {
+		if (!browser) return true;
+		const testCanvas = document.createElement('canvas');
+		const gl = testCanvas.getContext('webgl2', {
+			alpha: true,
+			antialias: true,
+			stencil: false,
+			powerPreference: 'high-performance'
+		});
+		if (!gl) return false;
+		gl.getExtension('WEBGL_lose_context')?.loseContext();
+		return true;
+	}
+
+	let webglAvailable = $state(checkWebGL2Available());
+
 	const createRenderer = (canvas: HTMLCanvasElement) => {
 		return new WebGLRenderer({
 			canvas,
@@ -578,7 +594,7 @@
 		bind:this={element}
 		style="position: absolute; top: 0; left: 0; width: 100%; pointer-events: none; height: 100%; z-index: 1;"
 	></div>
-	<svelte:boundary>
+	{#if webglAvailable}
 		<Canvas {createRenderer} dpr={browser ? window.devicePixelRatio : 1}>
 			<T.PerspectiveCamera makeDefault position={cameraPosition} fov={75} near={0.1} far={cameraFar}>
 				<OrbitControls
@@ -608,20 +624,19 @@
 				</Model>
 			{/if}
 		</Canvas>
-		{#snippet failed()}
-			<div class="flex h-full w-full items-center justify-center p-6">
-				<div
-					class="max-w-md rounded-sm border border-black/10 bg-white p-6 text-center shadow-panel"
-				>
-					<i
-						class="fa-solid fa-triangle-exclamation mb-2 text-xl text-warm-gray-500"
-						aria-hidden="true"
-					></i>
-					<p class="text-sm font-medium text-black/95">{$_('editor.webgl2_is_unavailable')}</p>
-				</div>
+	{:else}
+		<div class="flex h-full w-full items-center justify-center p-6">
+			<div
+				class="max-w-md rounded-sm border border-black/10 bg-white p-6 text-center shadow-panel"
+			>
+				<i
+					class="fa-solid fa-triangle-exclamation mb-2 text-xl text-warm-gray-500"
+					aria-hidden="true"
+				></i>
+				<p class="text-sm font-medium text-black/95">{$_('editor.webgl2_is_unavailable')}</p>
 			</div>
-		{/snippet}
-	</svelte:boundary>
+		</div>
+	{/if}
 </div>
 
 <TopoPropertiesPanel bind:showMapModal bind:drawingTarget bind:activeTool />
