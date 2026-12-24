@@ -74,25 +74,13 @@
 	let isShiftPressed = $state(false);
 
 	const createRenderer = (canvas: HTMLCanvasElement) => {
-		const context = canvas.getContext('webgl2', {
-			alpha: true,
-			depth: true,
-			stencil: false,
-			antialias: true,
-			powerPreference: 'high-performance',
-			failIfMajorPerformanceCaveat: true,
-			desynchronized: true,
-			preserveDrawingBuffer: false
-		});
-		if (!context) throw new Error($_('editor.webgl2_is_unavailable'));
-
 		return new WebGLRenderer({
 			canvas,
-			context,
 			powerPreference: 'high-performance',
 			antialias: true,
 			precision: 'highp',
-			alpha: true
+			alpha: true,
+			stencil: false
 		});
 	};
 
@@ -590,35 +578,50 @@
 		bind:this={element}
 		style="position: absolute; top: 0; left: 0; width: 100%; pointer-events: none; height: 100%; z-index: 1;"
 	></div>
-	<Canvas {createRenderer} dpr={browser ? window.devicePixelRatio : 1}>
-		<T.PerspectiveCamera makeDefault position={cameraPosition} fov={75} near={0.1} far={cameraFar}>
-			<OrbitControls
-				bind:ref={controlsRef}
-				enableZoom={true}
-				target={controlsTarget}
-				enabled={activeTool !== 'crop' || !isShiftPressed}
-			/>
-		</T.PerspectiveCamera>
-		<T.AmbientLight intensity={1.0} />
-		<T.DirectionalLight position={[5, 10, 7]} intensity={1.2} />
-		<T.HemisphereLight skyColor={'#ffffff'} groundColor={'#444444'} intensity={0.5} />
-		{#if element !== null}
-			<Model
-				bind:this={modelComponent}
-				gltfScene={loadedGltfScene}
-				{chainPreview}
-				{activeTool}
-				bind:selectedIndicesMap
-			>
-				<EditorInternal
-					bind:this={editorInternal}
-					{loadedGltfScene}
-					{element}
-					bind:selectedIndicesMap
+	<svelte:boundary>
+		<Canvas {createRenderer} dpr={browser ? window.devicePixelRatio : 1}>
+			<T.PerspectiveCamera makeDefault position={cameraPosition} fov={75} near={0.1} far={cameraFar}>
+				<OrbitControls
+					bind:ref={controlsRef}
+					enableZoom={true}
+					target={controlsTarget}
+					enabled={activeTool !== 'crop' || !isShiftPressed}
 				/>
-			</Model>
-		{/if}
-	</Canvas>
+			</T.PerspectiveCamera>
+			<T.AmbientLight intensity={1.0} />
+			<T.DirectionalLight position={[5, 10, 7]} intensity={1.2} />
+			<T.HemisphereLight skyColor={'#ffffff'} groundColor={'#444444'} intensity={0.5} />
+			{#if element !== null}
+				<Model
+					bind:this={modelComponent}
+					gltfScene={loadedGltfScene}
+					{chainPreview}
+					{activeTool}
+					bind:selectedIndicesMap
+				>
+					<EditorInternal
+						bind:this={editorInternal}
+						{loadedGltfScene}
+						{element}
+						bind:selectedIndicesMap
+					/>
+				</Model>
+			{/if}
+		</Canvas>
+		{#snippet failed()}
+			<div class="flex h-full w-full items-center justify-center p-6">
+				<div
+					class="max-w-md rounded-sm border border-black/10 bg-white p-6 text-center shadow-panel"
+				>
+					<i
+						class="fa-solid fa-triangle-exclamation mb-2 text-xl text-warm-gray-500"
+						aria-hidden="true"
+					></i>
+					<p class="text-sm font-medium text-black/95">{$_('editor.webgl2_is_unavailable')}</p>
+				</div>
+			</div>
+		{/snippet}
+	</svelte:boundary>
 </div>
 
 <TopoPropertiesPanel bind:showMapModal bind:drawingTarget bind:activeTool />
