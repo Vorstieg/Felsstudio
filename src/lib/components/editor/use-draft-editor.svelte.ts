@@ -154,6 +154,7 @@ export function useDraftEditor({
 	prepareTrackForReview?: () => TrackReviewPreparation;
 }) {
 	let draft = $state<SharedDraft | null>(null);
+	let contextRevision = $state(0);
 	let ready = $state(false);
 	let error = $state('');
 	let navigating = $state(false);
@@ -298,6 +299,24 @@ export function useDraftEditor({
 			}
 		},
 		flush,
+		get contextRevision() {
+			return contextRevision;
+		},
+		getNodeContext(nodeId: string | null | undefined) {
+			if (!draft || !nodeId) return null;
+			return draft.contexts[nodeId] || null;
+		},
+		patchNodeContext(
+			nodeId: string | null | undefined,
+			patch: Partial<SharedDraft['contexts'][string]>
+		) {
+			if (!draft || !nodeId) return;
+			draft.contexts[nodeId] = {
+				...(draft.contexts[nodeId] || {}),
+				...patch
+			};
+			contextRevision += 1;
+		},
 		href(route: string) {
 			adapter.capture(draft!);
 			return `${base}/${route}?draft=${encodeURIComponent(draft!.id)}`;
@@ -321,11 +340,6 @@ export function useDraftEditor({
 
 			await adapter.load(draft);
 			if (disposed) return;
-			ready = true;
-			if (!stored) await flush();
-			url.searchParams.set('draft', draft.id);
-			url.searchParams.delete('node');
-			window.history.replaceState(window.history.state, '', url);
 			assetLoader = createProcessingAssetLoader(draft, (nodeId, files) => {
 				const result = draft?.processingImports?.[nodeId];
 				if (!draft || !result) return;
@@ -346,6 +360,11 @@ export function useDraftEditor({
 						void saveAssets().catch(fail);
 					}, 500);
 			});
+			ready = true;
+			if (!stored) await flush();
+			url.searchParams.set('draft', draft.id);
+			url.searchParams.delete('node');
+			window.history.replaceState(window.history.state, '', url);
 			await onReady?.();
 			// Let the editor paint before occupying network slots with optional assets.
 			assetFrame = requestAnimationFrame(() => {
@@ -377,6 +396,7 @@ export function useDraftEditor({
 			return;
 		}
 		adapter.signature();
+		void contextRevision;
 		clearTimeout(timeout);
 		timeout = setTimeout(() => void flush().catch(fail), 2000);
 	});

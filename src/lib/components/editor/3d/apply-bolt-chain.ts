@@ -21,7 +21,7 @@ function matches(point: FixPoint, cluster: TopoCluster) {
 }
 
 export function hasBoltChain(topo: Editor['topo'], chain: Chain): boolean {
-	if (chain.length < 3) return false;
+	if (chain.length < 2) return false;
 	return topo.routes.some(({ points3D, fixPoints }) => {
 		if (
 			points3D?.length === chain.length &&
@@ -38,33 +38,39 @@ export function hasBoltChain(topo: Editor['topo'], chain: Chain): boolean {
 	});
 }
 
-export function applyBoltChain(editor: Editor, chain: Chain): boolean {
+export function applyBoltChain(
+	editor: Editor,
+	chain: Chain,
+	customPoints3D?: readonly Point3[]
+): boolean {
 	if (
-		chain.length < 3 ||
+		chain.length < 2 ||
 		!['anchor', 'belay'].includes(chain[chain.length - 1].class) ||
 		chain.slice(0, -1).some((cluster) => cluster.class !== 'bolt')
 	)
 		return false;
-	const points3D = chain.map(({ anchor }): Point3 => [...anchor]);
+	const points3D = (customPoints3D ?? chain.map(({ anchor }) => anchor)).map(
+		(p): Point3 => [...p]
+	);
 	if (
 		!isLinePath(points3D) ||
 		points3D.some((p) => p.length !== 3 || !p.every(Number.isFinite)) ||
-		new Set(points3D.map(String)).size !== chain.length ||
+		new Set(points3D.map(String)).size !== points3D.length ||
 		hasBoltChain(editor.topo, chain)
 	)
 		return false;
 
 	const added = editor.commit('Add route from bolt chain', (topo) => {
-		const fixPoints = chain.map((cluster, i) => {
+		const fixPoints = chain.map((cluster) => {
 			const existing = topo.fixPoints.find((point) => matches(point, cluster));
 			if (existing) {
-				existing.position3D ??= [...points3D[i]];
+				existing.position3D ??= [...cluster.anchor];
 				return existing.id;
 			}
 			const { id, type, meta } = createAiFixpoint(cluster);
 			let uniqueId = id;
 			while (topo.fixPoints.some((point) => point.id === uniqueId)) uniqueId = generateSymbolId();
-			topo.fixPoints.push({ id: uniqueId, type, meta, position3D: [...points3D[i]] });
+			topo.fixPoints.push({ id: uniqueId, type, meta, position3D: [...cluster.anchor] });
 			return uniqueId;
 		});
 		let id = generateRouteId();

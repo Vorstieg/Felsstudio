@@ -9,11 +9,16 @@
 			],
 			"tileSize": 256,
 			"attribution": "&copy; Esri, USGS | Esri, FAO, NOAA, USGS | Earthstar Geographics",
-			"maxzoom": 22
+			"maxzoom": 19
 		},
 		"terrainSource": {
-			"url": "https://tiles.mapterhorn.com/tilejson.json",
-			"type": "raster-dem"
+			"type": "raster-dem",
+			"tiles": ["carved-dem://https://tiles.mapterhorn.com/{z}/{x}/{y}.webp"],
+			"encoding": "terrarium",
+			"tileSize": 512,
+			"minzoom": 0,
+			"maxzoom": 16,
+			"attribution": "<a href=\"https://mapterhorn.com/attribution\" target=\"_blank\">&copy; Mapterhorn</a>"
 		},
 		"places": {
 			"type": "geojson",

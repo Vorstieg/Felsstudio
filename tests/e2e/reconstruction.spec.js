@@ -79,10 +79,10 @@ test('upload retry reuses originals and processing is a separate action', async 
 		{ name: 'first.mp4', mimeType: 'video/mp4', buffer: Buffer.from('video') },
 		{ name: 'second.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('photo') }
 	]);
-	await page.getByRole('button', { name: 'Upload / retry files', exact: true }).click();
+	await page.getByRole('button', { name: 'Upload files', exact: true }).click();
 	await expect(page.getByRole('alert')).toHaveText('UPLOAD_INTERRUPTED');
 	expect(state.runs).toHaveLength(0);
-	await page.getByRole('button', { name: 'Upload / retry files', exact: true }).click();
+	await page.getByRole('button', { name: 'Retry remaining files', exact: true }).click();
 	await expect(page.getByRole('alert')).toHaveCount(0);
 	expect(state.creates).toBe(1);
 	expect(state.uploads).toEqual(['first.mp4', 'second.jpg', 'second.jpg']);
@@ -228,7 +228,7 @@ test('completed results import into a durable draft with private assets', async 
 				model: await draft.contexts[node].glbBlob.text(),
 				camera: draft.contexts[node].clustering.cameraPositions.photo,
 				telemetry: await draft.processingImports[node].files['telemetry/flight.srt'].text(),
-				path: draft.workspace.path
+				entryPath: `${draft.workspace.path}/${draft.workspace.entry.properties.id}`
 			};
 		},
 		{ id, node }
@@ -236,7 +236,7 @@ test('completed results import into a durable draft with private assets', async 
 	expect(saved.model).toContain('2.0');
 	expect(saved.camera).toEqual([1, 2, 3]);
 	expect(saved.telemetry).toBe('telemetry bytes');
-	expect(saved.path).toBe('austria/wall');
+	expect(saved.entryPath).toBe('austria/wall');
 });
 
 test('step restarts retain the selected source and original result', async ({ page }) => {
@@ -438,9 +438,7 @@ test('switching tabs keeps the workspace mounted and preserves unfinished setup'
 	await expect(page).toHaveURL(/\/felslager\/captures\/austria\/wall(?:\?|$)/);
 	expect(await workspace.evaluate((node) => node.isConnected)).toBe(true);
 	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Unfinished capture');
-	await expect(
-		page.getByRole('button', { name: 'Upload / retry files', exact: true })
-	).toBeEnabled();
+	await expect(page.getByRole('button', { name: 'Upload files', exact: true })).toBeEnabled();
 });
 
 test('opens the model while 200 bolt images are still blocked', async ({ page }) => {
@@ -544,4 +542,83 @@ test('changing the entry route refreshes scope while the global library stays av
 	expect(new URL(page.url()).searchParams.has('entryPath')).toBe(false);
 	await page.goto('/felslager/captures');
 	await expect(page.getByLabel('Entry path', { exact: true })).toBeVisible();
+});
+
+test('photo-only captures hide video options, support 1-click exclude, and auto-open runs on start', async ({
+	page
+}) => {
+	const state = await setup(page);
+	state.capture = {
+		id: 'capture',
+		name: 'South face',
+		entryPath: 'austria/wall',
+		files: [
+			{ path: 'DJI_001.jpg', bytes: 2048000 },
+			{ path: 'DJI_002.jpg', bytes: 2048000 },
+			{ path: 'DJI_003_blurry.jpg', bytes: 1948000 }
+		],
+		totalBytes: 6044000,
+		uploadedCount: 3
+	};
+	await page.reload();
+	await page.getByRole('button', { name: /^South face/ }).click();
+	await expect(page.getByText('Ready to reconstruct')).toBeVisible();
+	await expect(page.getByRole('spinbutton', { name: 'Video sampling interval' })).toHaveCount(0);
+
+	await page
+		.locator('li', { hasText: 'DJI_003_blurry.jpg' })
+		.getByRole('button', { name: 'Exclude from reconstruction', exact: true })
+		.click();
+	await expect(page.getByText('1 excluded').first()).toBeVisible();
+
+	await page.getByRole('button', { name: 'Start processing', exact: true }).click();
+	await expect(page).toHaveURL(/\/felslager\/reconstruct\/austria\/wall/);
+	await expect.poll(() => state.runs.length).toBe(1);
+	expect(state.runs[0].options?.preparing?.excludedPaths).toEqual(['DJI_003_blurry.jpg']);
+});
+
+test('run cards show started time, finished time, and computed runtime', async ({ page }) => {
+	const state = await setup(page);
+	state.runs = [
+		{
+			id: 'done-run',
+			captureId: 'capture',
+			entryPath: 'austria/wall',
+			name: 'Timed run',
+			engine: 'odm',
+			runBoltDetection: false,
+			status: 'completed',
+			stage: 'completed',
+			progress: 100,
+			createdAt: '2026-12-24T14:00:00Z',
+			startedAt: '2026-12-24T14:01:00Z',
+			finishedAt: '2026-12-24T14:13:34Z'
+		},
+		{
+			id: 'active-run',
+			captureId: 'capture',
+			entryPath: 'austria/wall',
+			name: 'Active run',
+			engine: 'meshroom',
+			runBoltDetection: true,
+			status: 'processing',
+			stage: 'reconstructing',
+			progress: 40,
+			createdAt: new Date(Date.now() - 125_000).toISOString(),
+			startedAt: new Date(Date.now() - 125_000).toISOString()
+		}
+	];
+	await page.getByRole('link', { name: 'Processing', exact: true }).click();
+	const doneCard = page
+		.locator('article')
+		.filter({ has: page.getByRole('heading', { name: 'Timed run', exact: true }) });
+	await expect(doneCard.getByText('Started', { exact: true })).toBeVisible();
+	await expect(doneCard.getByText('Finished', { exact: true })).toBeVisible();
+	await expect(doneCard.getByText('12m 34s', { exact: true })).toBeVisible();
+
+	const activeCard = page
+		.locator('article')
+		.filter({ has: page.getByRole('heading', { name: 'Active run', exact: true }) });
+	await expect(activeCard.getByText('In progress', { exact: true })).toBeVisible();
+	await expect(activeCard.locator('.runtime-val')).toContainText(/2m \d+s/);
 });

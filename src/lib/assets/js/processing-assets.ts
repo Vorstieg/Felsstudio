@@ -4,6 +4,21 @@ import type { SharedDraft } from '$lib/state/shared-draft';
 export const processingCropSource = (id: string, path: string) =>
 	`processing-crop:${encodeURIComponent(id)}:${encodeURIComponent(path)}`;
 
+export function parseProcessingCropSource(source: string): { id: string; path: string } | null {
+	if (!source.startsWith('processing-crop:')) return null;
+	const rest = source.slice('processing-crop:'.length);
+	const sep = rest.indexOf(':');
+	if (sep <= 0 || sep === rest.length - 1) return null;
+	try {
+		return {
+			id: decodeURIComponent(rest.slice(0, sep)),
+			path: decodeURIComponent(rest.slice(sep + 1))
+		};
+	} catch {
+		return null;
+	}
+}
+
 /** Two background requests leave room for visible crops. A task is shared by all its consumers. */
 export function createProcessingAssetLoader(
 	draft: Pick<SharedDraft, 'processingImports'>,
@@ -70,9 +85,30 @@ export function createProcessingAssetLoader(
 		}
 	}
 	function load(source: string, priority = true): Promise<Blob> {
-		const task = tasks.get(source);
-		if (!task) return Promise.reject(new Error('Unknown processing asset'));
-		if (task.blob) return Promise.resolve(task.blob);
+		let task = tasks.get(source);
+		if (!task) {
+			const parsed = parseProcessingCropSource(source);
+			if (!parsed) return Promise.reject(new Error('Unknown processing asset'));
+			task = { id: parsed.id, path: parsed.path, nodes: [], priority };
+			tasks.set(source, task);
+		}
+		if (task.blob) {
+			const cached = task.blob;
+			if (typeof cached.arrayBuffer !== 'function') return Promise.resolve(cached);
+			// Materialize IndexedDB-backed blobs into memory so object URLs stay readable even
+			// after the draft record is rewritten; re-download if the cached blob is unreadable.
+			return cached.arrayBuffer().then(
+				(buf) => {
+					const fresh = new Blob([buf], { type: cached.type || 'image/jpeg' });
+					task!.blob = fresh;
+					return fresh;
+				},
+				() => {
+					task!.blob = undefined;
+					return load(source, priority);
+				}
+			);
+		}
 		if (stopped) return Promise.reject(new Error('Image loading stopped'));
 		if (priority) task.priority = true;
 		if (!task.promise) {

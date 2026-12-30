@@ -4,6 +4,7 @@
 	import * as THREE from 'three';
 	import { CatmullRomCurve3, Vector3, TubeGeometry } from 'three';
 	import { transformClusteringGeometry } from '$lib/assets/js/model-view.ts';
+	import { filterUnplacedClusters } from '$lib/assets/js/clustering.ts';
 	import { localizeDetectionRays } from '$lib/assets/js/localize-bolts.ts';
 	import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 	import { onMount, type Snippet } from 'svelte';
@@ -19,6 +20,7 @@
 		gltfScene?: THREE.Group | null;
 		activeTool: string | null;
 		chainPreview?: Point3[];
+		chainPreviewNodes?: Point3[];
 		selectedIndicesMap?: Map<string, Set<number>>;
 		children?: Snippet;
 	};
@@ -44,9 +46,16 @@
 		gltfScene = null,
 		activeTool,
 		chainPreview = [],
+		chainPreviewNodes = [],
 		selectedIndicesMap = $bindable(new Map()),
 		children
 	}: Props = $props();
+
+	function isOnChainPreview(pos: Point3): boolean {
+		return chainPreviewNodes.some(
+			(n) => Math.hypot(n[0] - pos[0], n[1] - pos[1], n[2] - pos[2]) < 0.05
+		);
+	}
 
 	// --- Interaction Manager ---
 	const interaction = new Topo3DInteractionManager(topoSession);
@@ -589,12 +598,14 @@
 		}));
 	});
 
-	let visualClusters = $derived.by(() => {
-		return topoSession.clustering.clusters.map((c) => ({
-			...c,
-			anchor: c.anchor
-		}));
-	});
+	let visualClusters = $derived.by(() =>
+		filterUnplacedClusters(topoSession.clustering.clusters, topoSession.topo.fixPoints).map(
+			(c) => ({
+				...c,
+				anchor: c.anchor
+			})
+		)
+	);
 
 	let debugRayMembers = $derived.by(() => {
 		if (!topoSession.clustering.showDebugRays) return [];
@@ -683,9 +694,14 @@
 	{/each}
 
 	{#each visualFixPoints as point (point.id)}
+		{@const hasChainPreview = chainPreviewNodes.length > 0}
+		{@const onPreviewChain = hasChainPreview && isOnChainPreview(point.rawPosition)}
 		<CssObject position={point.rawPosition} scaleWithZoom={true} pointerEvents={true}>
 			<div
-				class="flex items-center justify-center w-6 h-6 -m-3 transition-all cursor-pointer group"
+				class="flex items-center justify-center w-6 h-6 -m-3 transition-all cursor-pointer group {hasChainPreview &&
+				!onPreviewChain
+					? 'opacity-35'
+					: ''}"
 				onclick={(e) => {
 					interaction.handleFixPointClick(e, point.id);
 				}}
@@ -700,16 +716,18 @@
 				}}
 			>
 				<div
-					class="w-2 h-2 rounded-full shadow-sm border border-white/40 transition-all
+					class="w-3 h-3 shadow-sm border-2 border-white transition-all
                     {point.type === 'belay'
-						? 'bg-orange-500'
+						? 'rotate-45 rounded-[2px] bg-orange-500'
 						: point.type === 'bolt'
-							? 'bg-creator-blue'
-							: 'bg-near-black'} 
+							? 'rounded-full bg-creator-blue'
+							: 'rounded-full bg-near-black'}
                     {point.isAssigned ? 'ring-2 ring-green-500 ring-offset-1' : ''} 
-                    {topoSession.ui.selectedFixpointId === point.id
-						? 'ring-2 ring-yellow-400 ring-offset-1 scale-150'
-						: 'group-hover:scale-125'}"
+                    {onPreviewChain
+						? 'ring-2 ring-creator-blue ring-offset-1 scale-150'
+						: topoSession.ui.selectedFixpointId === point.id
+							? 'ring-2 ring-yellow-400 ring-offset-1 scale-150'
+							: 'group-hover:scale-125'}"
 				></div>
 			</div>
 		</CssObject>
@@ -831,7 +849,10 @@
 			{@const isSelected = topoSession.clustering.selectedClusterId === cluster.id}
 			{@const isLocked = topoSession.clustering.lockedClusterId === cluster.id}
 			{@const isAnchor = cluster.class === 'anchor' || cluster.class === 'belay'}
-			<T.Group position={cluster.anchor} scale={isSelected || isLocked ? 1.5 : 1}>
+			{@const hasChainPreview = chainPreviewNodes.length > 0}
+			{@const onPreviewChain = hasChainPreview && isOnChainPreview(cluster.anchor)}
+			{@const dimmed = hasChainPreview && !onPreviewChain}
+			<T.Group position={cluster.anchor} scale={onPreviewChain ? 1.65 : isSelected || isLocked ? 1.5 : 1}>
 				<T.Mesh
 					onpointerenter={(e: PropagationEvent) => {
 						e.stopPropagation();
@@ -860,12 +881,20 @@
 				{#if isAnchor}
 					<T.Mesh>
 						<T.BoxGeometry args={[0.12, 0.12, 0.12]} />
-						<T.MeshBasicMaterial color={cluster.color} />
+						<T.MeshBasicMaterial
+							color={cluster.color}
+							transparent={dimmed}
+							opacity={dimmed ? 0.3 : 1}
+						/>
 					</T.Mesh>
 				{:else}
 					<T.Mesh>
 						<T.SphereGeometry args={[0.08]} />
-						<T.MeshBasicMaterial color={cluster.color} />
+						<T.MeshBasicMaterial
+							color={cluster.color}
+							transparent={dimmed}
+							opacity={dimmed ? 0.3 : 1}
+						/>
 					</T.Mesh>
 				{/if}
 			</T.Group>

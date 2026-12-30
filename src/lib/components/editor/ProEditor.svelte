@@ -15,7 +15,6 @@
 	import BoltChainPanel from './3d/BoltChainPanel.svelte';
 	import Model from '$lib/components/editor/EditorModel.svelte';
 	import EditorInternal from '$lib/components/editor/3d/EditorInternal.svelte';
-	import MapModal from '$lib/components/ui/MapModal.svelte';
 	import TopoPropertiesPanel from '$lib/components/editor/TopoPropertiesPanel.svelte';
 	import HitInspector from '$lib/components/editor/HitInspector.svelte';
 	import {
@@ -65,6 +64,7 @@
 
 	let activeTool = $state(getInitialActiveTool());
 	let chainPreview = $state.raw<Point3[]>([]);
+	let chainPreviewNodes = $state.raw<Point3[]>([]);
 	let toolOptionsOpen = $state(true);
 	let modelComponent = $state<ReturnType<typeof Model> | null>(null);
 	let editorInternal = $state<ReturnType<typeof EditorInternal> | null>(null);
@@ -105,23 +105,6 @@
 
 	let element = $state<HTMLDivElement | null>(null);
 	let loadedGltfScene = $state<Group | null>(null);
-	let showMapModal = $state(false);
-	let mapCoordinates = $state<[number, number]>([0, 0]);
-	let mapAltitude = $state(0);
-	let mapModalWasOpen = false;
-	$effect(() => {
-		if (showMapModal && !mapModalWasOpen) {
-			const [longitude = 0, latitude = 0, elevation = 0] = topoSession.topo.coordinates || [];
-			mapCoordinates = [longitude, latitude];
-			mapAltitude = elevation;
-		}
-		mapModalWasOpen = showMapModal;
-	});
-
-	function closeMapModal() {
-		topoSession.topo.coordinates = [mapCoordinates[0], mapCoordinates[1], mapAltitude];
-		showMapModal = false;
-	}
 
 	// --- Camera Focus Logic (Svelte Native Animation) ---
 	const cameraPosStore = tweened<Point3>([0, 1, 5], {
@@ -215,15 +198,20 @@
 		adapter: topoDraftAdapter(topoSession, '3d'),
 		onReady: () => {
 			activeTool = getInitialActiveTool();
-			if (topoSession.transient.modelUrl) void loadGlbFromUrl(topoSession.transient.modelUrl);
-			else if (initialEntryPath) void goto(draft.href('topos/3d/upload'));
+			if (topoSession.transient.glbBlob || topoSession.transient.modelUrl) {
+				void loadGlbFromState(topoSession.transient.glbBlob, topoSession.transient.modelUrl);
+			} else if (initialEntryPath) {
+				void goto(draft.href('topos/3d/upload'));
+			}
 		}
 	});
 
-	async function loadGlbFromUrl(url: string) {
+	async function loadGlbFromState(blob: Blob | null, url: string | null) {
 		const loader = createGltfLoader();
 		try {
-			const gltf = await loader.loadAsync(url);
+			const gltf = blob
+				? await loader.parseAsync(await blob.arrayBuffer(), '')
+				: await loader.loadAsync(url!);
 
 			gltf.scene.traverse((child) => {
 				if (child instanceof Mesh && child.geometry) {
@@ -580,10 +568,16 @@
 		: 'top-14'} left-2 z-40 flex flex-col w-80 max-h-[calc(100vh-8rem)] overflow-y-auto custom-scrollbar"
 >
 	{#if activeTool === 'ai-bolts'}
-		{#if topoSession.clustering.rawHits.length > 0}
-			<BoltChainPanel editor={topoSession} onPreview={(points) => (chainPreview = points)} />
-		{/if}
 		{@render children?.()}
+		{#if topoSession.clustering.rawHits.length > 0}
+			<BoltChainPanel
+				editor={topoSession}
+				gltfScene={loadedGltfScene}
+				onPreview={(points) => (chainPreview = points)}
+				onPreviewNodes={(nodes) => (chainPreviewNodes = nodes)}
+				onHighlightCluster={(id) => (topoSession.clustering.selectedClusterId = id)}
+			/>
+		{/if}
 	{/if}
 </div>
 
@@ -615,6 +609,7 @@
 					bind:this={modelComponent}
 					gltfScene={loadedGltfScene}
 					{chainPreview}
+					{chainPreviewNodes}
 					{activeTool}
 					bind:selectedIndicesMap
 				>
@@ -642,18 +637,7 @@
 	{/if}
 </div>
 
-<TopoPropertiesPanel bind:showMapModal bind:drawingTarget bind:activeTool />
-
-{#if showMapModal}
-	<MapModal
-		bind:coordinates={mapCoordinates}
-		bind:altitude={mapAltitude}
-		gltfScene={loadedGltfScene}
-		bind:modelRotation={topoSession.ui.modelRotation}
-		bind:modelScale={topoSession.ui.modelScale}
-		onClose={closeMapModal}
-	/>
-{/if}
+<TopoPropertiesPanel bind:drawingTarget bind:activeTool />
 
 {#if draft.ready && !topoSession.transient.glbBlob}
 	<button

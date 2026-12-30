@@ -8,12 +8,27 @@ import {
 	getUploadModelTransform
 } from '$lib/components/editor/wizard/parse-3d-upload-project';
 import { createTopo2DEditorState } from '$lib/state/topo-2d-editor-state.svelte';
-import { createDraft, createDraftResources, draftNode } from '$lib/state/shared-draft';
+import {
+	createDraft,
+	createDraftResources,
+	draftNode,
+	type SharedDraft
+} from '$lib/state/shared-draft';
 import { draftsState } from '$lib/state/drafts.svelte';
 import { createFelsEntry } from '$lib/state/crag-session.svelte';
 import { topoDraftAdapter } from '$lib/components/editor/use-draft-editor.svelte';
 import { loadGlbIntoEditorState } from './gltf-loader';
-import { workspaceNodePath } from './workspace-paths';
+import { loadCragEditorEntry } from './load-crag-editor-entry';
+import { splitEntryPath } from './editor-entry-paths';
+import { workspaceNodeDocumentPaths, workspaceNodePath } from './workspace-paths';
+
+function isMissingEntryError(error: unknown): boolean {
+	return error instanceof Error && /Failed to (?:read|list) .*: 404(?:\s|$)/.test(error.message);
+}
+
+function hasCoordinates(coords: number[] | null | undefined): boolean {
+	return Array.isArray(coords) && coords.length >= 2 && (coords[0] !== 0 || coords[1] !== 0);
+}
 
 export function validateResultPath(path: string) {
 	if (
@@ -59,62 +74,84 @@ export async function importProcessingResult(id: string, sourceId?: string | nul
 	try {
 		const stored = sourceId ? await draftsState.get(sourceId) : null;
 		if (sourceId && !stored) throw new Error(get(_)('editor.error_draft_not_found'));
-		const draft = stored ? resources.restore(stored) : createDraft('3d');
-		const parent = draftNode(draft);
-		if (stored && workspaceNodePath(parent) !== manifest.entryPath)
-			throw new Error(get(_)('editor.error_capture_belongs_to_another_entry'));
-		const resultId = `reconstruction-${crypto.randomUUID().slice(0, 8)}`;
+		let draft: SharedDraft;
+		let entryModified = false;
 		if (stored) {
-			const node = {
-				entry: createFelsEntry('sector', {
-					id: resultId,
-					name: project.name || resultId
-				}),
-				path: workspaceNodePath(parent),
-				childEntries: [],
-				topo: null,
-				access: null,
-				dirtyPaths: [],
-				removedPaths: [],
-				images: [],
-				documentsLoaded: true,
-				detailsLoaded: true,
-				clientId: crypto.randomUUID()
-			};
-			node.entry.geometry = structuredClone(
-				parent.entry?.geometry || { type: 'Point', coordinates: [0, 0] }
-			);
-			parent.childEntries.push(node);
-			draft.activeNodeId = node.clientId;
+			draft = resources.restore(stored);
+			const target = draftNode(draft);
+			if (workspaceNodePath(target) !== manifest.entryPath)
+				throw new Error(get(_)('editor.error_capture_belongs_to_another_entry'));
 		} else {
-			// Keep a distinct publication path for every run, including repeated imports.
-			parent.path = manifest.entryPath;
-			parent.entry = createFelsEntry('sector', {
-				id: resultId,
-				name: project.name || resultId
-			});
-			parent.entry.geometry = { type: 'Point', coordinates: [0, 0] };
-			parent.dirtyPaths = [];
-			draft.placed = true;
+			let source = null;
+			try {
+				source = await loadCragEditorEntry(manifest.entryPath);
+			} catch (error) {
+				if (!isMissingEntryError(error)) throw error;
+			}
+			if (source) {
+				draft = createDraft('3d', source);
+			} else {
+				draft = createDraft('3d');
+				const target = draftNode(draft);
+				const { path, id: entryId } = splitEntryPath(manifest.entryPath);
+				target.path = path;
+				target.entry = createFelsEntry('sector', {
+					id: entryId,
+					name: project.name || entryId
+				});
+				target.entry.geometry = { type: 'Point', coordinates: [0, 0] };
+				target.dirtyPaths = [];
+				draft.placed = true;
+				entryModified = true;
+			}
 		}
+
+		const target = draftNode(draft);
+		const existingContext = draft.contexts[target.clientId!] || {};
+		const paths = draft.placed ? workspaceNodeDocumentPaths(target) : null;
 		const editor = createTopo2DEditorState();
+		editor.loadSession({
+			...existingContext,
+			glbBlob: undefined,
+			clustering: undefined,
+			modelOffset: undefined,
+			modelRotation: undefined,
+			modelScale: undefined,
+			topo: target.topo || { routes: [] },
+			editorMode: '3d',
+			name:
+				target.entry?.properties.name ||
+				existingContext.name ||
+				project.name ||
+				target.id ||
+				draft.name,
+			topoFileName: paths?.topo,
+			entryPath: paths?.topo.replace(/-topo\.json$/, ''),
+			has3DTopoAvailable: true
+		});
 		await loadGlbIntoEditorState(files['model.glb'], editor);
 		editor.clustering.rawHits = project.hits;
 		editor.clustering.detectionRays = project.detectionRays;
 		editor.clustering.cameraPositions = getUploadCameraPositions(project);
 		Object.assign(editor.ui, getUploadModelTransform(project, editor.ui.modelOffset));
-		editor.ui.name = project.name || resultId;
 		for (const gps of project.gps) {
 			const key = gps.frame_index ?? gps.img?.match(/[fF](\d+)/)?.[1];
 			if (key !== undefined) editor.clustering.gpsData[key] = gps;
 		}
 		const gps = project.gps.find((value) => value.latitude !== 0 && value.longitude !== 0);
 		if (gps) {
-			editor.topo.coordinates = [gps.longitude, gps.latitude, gps.abs_alt || gps.rel_alt || 0];
-			draftNode(draft).entry!.geometry = {
-				type: 'Point',
-				coordinates: [gps.longitude, gps.latitude]
-			};
+			if (!hasCoordinates(editor.topo.coordinates)) {
+				editor.topo.coordinates = [gps.longitude, gps.latitude, gps.abs_alt || gps.rel_alt || 0];
+			}
+			const geometryCoords =
+				target.entry?.geometry?.type === 'Point' ? target.entry.geometry.coordinates : undefined;
+			if (target.entry && !hasCoordinates(geometryCoords)) {
+				target.entry.geometry = {
+					type: 'Point',
+					coordinates: [gps.longitude, gps.latitude]
+				};
+				entryModified = true;
+			}
 		}
 		const crops: Record<string, string> = {};
 		for (const item of [...project.hits, ...project.detectionRays]) {
@@ -124,8 +161,10 @@ export async function importProcessingResult(id: string, sourceId?: string | nul
 		}
 		editor.clustering.cropsMap = crops;
 		topoDraftAdapter(editor, '3d').capture(draft);
-		const node = draftNode(draft);
-		node.dirtyPaths.push(`${workspaceNodePath(node)}/${node.entry!.properties.id}.json`);
+		if (entryModified && target.entry) {
+			const entryFile = workspaceNodeDocumentPaths(target).entry;
+			if (!target.dirtyPaths.includes(entryFile)) target.dirtyPaths.push(entryFile);
+		}
 		draft.processingImports ||= {};
 		draft.processingImports[draft.activeNodeId] = {
 			processingId: id,

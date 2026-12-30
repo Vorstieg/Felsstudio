@@ -118,3 +118,117 @@ it('preserves filters on failure and lets the user retry after a manual adjustme
 	await tick();
 	expect(view.getByText('Try adaptive filters')).toBeVisible();
 });
+
+it('includes manually placed fixpoints and switches route sensitivity presets', async () => {
+	const editor = createTopo2DEditorState({
+		topo: {
+			fixPoints: [{ id: 'manual-anchor', type: 'belay', position3D: [1, 2, 2] }]
+		}
+	});
+	editor.ui.modelRotation = [-Math.PI / 2, 0, 0];
+	// Only 1 AI bolt + 1 manual anchor: needs Sensitive preset to suggest the 2-point route
+	editor.clustering.clusters = [
+		{ id: 'b0', class: 'bolt', anchor: [1, 2, 0], members: [], conf: 90 }
+	];
+	const onPreview = vi.fn();
+	const view = render(BoltChainPanel, { props: { editor, onPreview } });
+	await fireEvent.click(view.getByText('Route suggestions'));
+	expect(view.queryByText('Preview 1')).toBeNull();
+	await fireEvent.click(view.getByRole('button', { name: 'Sensitive' }));
+	await fireEvent.click(view.getByText('Preview 1'));
+	expect(onPreview).toHaveBeenLastCalledWith([
+		[1, 2, 0],
+		[1, 2, 2]
+	]);
+	await fireEvent.click(view.getByText('Add route to draft'));
+	expect(editor.topo.routes).toHaveLength(1);
+	expect(editor.topo.routes[0].fixPoints).toContain('manual-anchor');
+});
+
+it('groups route suggestions by top anchor in collapsible sections', async () => {
+	const editor = createTopo2DEditorState();
+	editor.ui.modelRotation = [-Math.PI / 2, 0, 0];
+	// Two separate anchors, each with a 2-bolt + anchor route
+	editor.clustering.clusters = [
+		{ id: 'a0', class: 'bolt', anchor: [0, 0, 0], members: [], conf: 90 },
+		{ id: 'a1', class: 'bolt', anchor: [0, 0, 2], members: [], conf: 90 },
+		{ id: 'a2', class: 'anchor', anchor: [0, 0, 4], members: [], conf: 90 },
+		{ id: 'b0', class: 'bolt', anchor: [5, 0, 0], members: [], conf: 90 },
+		{ id: 'b1', class: 'bolt', anchor: [5, 0, 2], members: [], conf: 90 },
+		{ id: 'b2', class: 'anchor', anchor: [5, 0, 4], members: [], conf: 90 }
+	];
+	const onPreview = vi.fn();
+	const view = render(BoltChainPanel, { props: { editor, onPreview } });
+	await fireEvent.click(view.getByText('Route suggestions'));
+
+	expect(view.getByText('Anchor 1')).toBeVisible();
+	expect(view.getByText('Anchor 2')).toBeVisible();
+	await fireEvent.click(view.getByText('Preview 1'));
+	expect(onPreview).toHaveBeenLastCalledWith([
+		[0, 0, 0],
+		[0, 0, 2],
+		[0, 0, 4]
+	]);
+
+	// Collapsing Anchor 1 hides Preview 1 and clears the active preview
+	await fireEvent.click(view.getByText('Anchor 1'));
+	expect(view.queryByText('Preview 1')).toBeNull();
+	expect(view.getByText('Preview 2')).toBeVisible();
+	expect(onPreview).toHaveBeenLastCalledWith([]);
+});
+
+it('supports hover preview, inline add/dismiss, length display, and 3D bolt filtering', async () => {
+	const editor = createTopo2DEditorState();
+	editor.ui.modelRotation = [-Math.PI / 2, 0, 0];
+	editor.clustering.clusters = [
+		{ id: 'a0', class: 'bolt', anchor: [0, 0, 0], members: [], conf: 90 },
+		{ id: 'a1', class: 'bolt', anchor: [0, 0, 2], members: [], conf: 90 },
+		{ id: 'a2', class: 'anchor', anchor: [0, 0, 4], members: [], conf: 90 },
+		{ id: 'b0', class: 'bolt', anchor: [5, 0, 0], members: [], conf: 90 },
+		{ id: 'b1', class: 'bolt', anchor: [5, 0, 3], members: [], conf: 90 },
+		{ id: 'b2', class: 'anchor', anchor: [5, 0, 6], members: [], conf: 90 }
+	];
+	const onPreview = vi.fn();
+	const onPreviewNodes = vi.fn();
+	const view = render(BoltChainPanel, { props: { editor, onPreview, onPreviewNodes } });
+	await fireEvent.click(view.getByText('Route suggestions'));
+
+	// Estimated route lengths are shown (4.0 m and 6.0 m)
+	expect(view.getByText('4.0 m')).toBeVisible();
+	expect(view.getByText('6.0 m')).toBeVisible();
+
+	// Hovering a row previews the chain and passes preview nodes
+	const row1 = view.getByText('Preview 1').closest('[role="listitem"]');
+	await fireEvent.mouseEnter(row1);
+	expect(onPreview).toHaveBeenLastCalledWith([
+		[0, 0, 0],
+		[0, 0, 2],
+		[0, 0, 4]
+	]);
+	expect(onPreviewNodes).toHaveBeenLastCalledWith([
+		[0, 0, 0],
+		[0, 0, 2],
+		[0, 0, 4]
+	]);
+
+	// Clicking a bolt in 3D filters suggestions to chains containing that bolt
+	editor.clustering.lockedClusterId = 'b1';
+	await tick();
+	expect(view.getByText('Filtered by selected bolt')).toBeVisible();
+	expect(view.queryByText('4.0 m')).toBeNull();
+	expect(view.getByText('6.0 m')).toBeVisible();
+	await fireEvent.click(view.getByText('Clear'));
+	expect(view.getByText('4.0 m')).toBeVisible();
+
+	// Inline dismiss hides a suggestion and offers restore
+	const dismissButtons = view.getAllByRole('button', { name: 'Dismiss suggestion' });
+	await fireEvent.click(dismissButtons[0]);
+	expect(view.getByText('Restore 1 dismissed')).toBeVisible();
+	await fireEvent.click(view.getByText('Restore 1 dismissed'));
+	expect(view.getAllByRole('button', { name: 'Dismiss suggestion' })).toHaveLength(2);
+
+	// Inline '+' adds the route directly
+	const addButtons = view.getAllByRole('button', { name: 'Add route to draft' });
+	await fireEvent.click(addButtons[0]);
+	expect(editor.topo.routes).toHaveLength(1);
+});

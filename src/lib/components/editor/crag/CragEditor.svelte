@@ -24,7 +24,9 @@
 
 	import CragEditorMap from '$lib/components/editor/crag/CragEditorMap.svelte';
 	import CragEditorLayout from '$lib/components/editor/crag/CragEditorLayout.svelte';
+	import CragModel3DGizmo from '$lib/components/editor/crag/CragModel3DGizmo.svelte';
 	import RouteDetailModal from '$lib/components/editor/crag/RouteDetailModal.svelte';
+	import { useCrag3DModels } from '$lib/components/editor/crag/use-crag-3d-models.svelte.ts';
 	import { publishDraftModels, publishTopoDocument } from '$lib/assets/js/publish-draft-assets';
 	import { writeJson } from '$lib/api/felslager';
 	import type { FelsTopoDocument } from '@vorstieg/fels-types/types';
@@ -73,10 +75,20 @@
 	// Layout flags
 	let isExpanded = $derived(viewport.isExpanded);
 
+	const initialUrlParams =
+		typeof window !== 'undefined' ? new URL(window.location.href).searchParams : null;
+	const requestedStyle = initialUrlParams?.get('style');
+	const requestedTool = initialUrlParams?.get('tool');
+
 	let map = $state<MapLibreMap | null>(null);
 	let cragMarker: Marker | null = null;
-	let mapStyle = $state<'transport' | 'satellite' | 'terrain'>('transport');
+	let mapStyle = $state<'transport' | 'satellite' | 'terrain'>(
+		requestedStyle === 'satellite' || requestedStyle === 'terrain' || requestedStyle === 'transport'
+			? requestedStyle
+			: 'transport'
+	);
 	let isMapLoaded = $state(false);
+	let pendingFocusModel3D = $state(requestedTool === 'geometry' && requestedStyle === 'satellite');
 	let saveStatus = $state<'idle' | 'saving' | 'success' | 'error'>('idle');
 	let saveError = $state('');
 
@@ -328,11 +340,27 @@
 		onReady: () => {
 			selectedObject = { type: 'entry', key: cragEditorState.activeWorkspaceEntryPath! };
 			const workspace = cragEditorState.getActiveWorkspaceEntry();
-			if (!entryPath && !workspace?.sourcePath && !workspace?.entry?.properties?.name) {
+			if (requestedTool === 'geometry') {
+				activeTool = 'geometry';
+				toolOptionsOpen = true;
+				if (typeof window !== 'undefined') {
+					const cleanUrl = new URL(window.location.href);
+					cleanUrl.searchParams.delete('tool');
+					cleanUrl.searchParams.delete('style');
+					window.history.replaceState(window.history.state, '', cleanUrl);
+				}
+			} else if (!entryPath && !workspace?.sourcePath && !workspace?.entry?.properties?.name) {
 				activeTool = 'geometry';
 				toolOptionsOpen = isExpanded;
 			}
 		}
+	});
+
+	const model3DEditor = useCrag3DModels({
+		state: cragEditorState,
+		draft,
+		getMap: () => map,
+		getActiveTool: () => activeTool
 	});
 
 	function visibleDrawingPointIndexes(points: Point2[]): number[] {
@@ -363,6 +391,7 @@
 			geometryEditor.cleanup();
 			sectorMarkers.cleanup();
 			accessEditor.cleanup();
+			model3DEditor.cleanup();
 		};
 	});
 
@@ -484,6 +513,22 @@
 		accessEditor.syncDetectionHighlights();
 	});
 
+	$effect(() => {
+		if (!isMapLoaded || !map) return;
+		void activeWorkspace;
+		void activeSectors;
+		void draft.contextRevision;
+		void activeTool;
+		untrack(() => {
+			model3DEditor.syncLoadedModels();
+			model3DEditor.triggerRepaint();
+			if (pendingFocusModel3D) {
+				pendingFocusModel3D = false;
+				model3DEditor.focusActiveModelIn3D();
+			}
+		});
+	});
+
 	function centerMapOnUser() {
 		if (!navigator.geolocation || !map) return;
 		const activeMap = map;
@@ -507,6 +552,7 @@
 		sectorTool.ensureMapLayers(loadedMap);
 		ensureCragEditorLayers(loadedMap);
 		geometryEditor.ensureMapLayers(loadedMap);
+		model3DEditor.ensureLayer();
 
 		const markerPos: [number, number] = $state.snapshot(
 			getGeometryCenter(activeEntry?.geometry) || ([0, 0] as [number, number])
@@ -758,6 +804,7 @@
 		geometryEditor,
 		routeTool,
 		accessEditor,
+		model3DEditor,
 		actions: {
 			back: () => goto(base + '/'),
 			undo: undoCragEdit,
@@ -788,6 +835,17 @@
 		onMapClick={handleMapClick}
 		onGpxFileDrop={(file) => void trackEditor.importGpxFile(file)}
 	/>
+
+	{#if activeTool === 'geometry' && model3DEditor.hasActiveModel}
+		<CragModel3DGizmo
+			{map}
+			gizmo={model3DEditor.gizmo}
+			coordinates={model3DEditor.activeCoordinates}
+			rotation={model3DEditor.activeRotation}
+			onMove={(lng, lat, alt) => model3DEditor.setActiveCoordinates(lng, lat, alt)}
+			onRotateYaw={(initial, delta) => model3DEditor.applyActiveYaw(initial, delta)}
+		/>
+	{/if}
 
 	<CragEditorLayout
 		{inspectorShadow}

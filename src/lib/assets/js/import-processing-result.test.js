@@ -4,6 +4,8 @@ vi.mock('$app/navigation', () => ({ beforeNavigate: vi.fn(), goto: vi.fn() }));
 vi.mock('$app/paths', () => ({ base: '' }));
 const api = vi.hoisted(() => ({ getProcessingResults: vi.fn(), downloadResultFile: vi.fn() }));
 vi.mock('$lib/api/processing', () => api);
+const entryLoader = vi.hoisted(() => ({ loadCragEditorEntry: vi.fn() }));
+vi.mock('./load-crag-editor-entry', () => entryLoader);
 const database = vi.hoisted(() => ({ records: new Map() }));
 vi.mock('$lib/assets/js/db', () => ({
 	draftStore: {
@@ -40,6 +42,9 @@ beforeEach(() => {
 	database.records.clear();
 	vi.clearAllMocks();
 	api.getProcessingResults.mockResolvedValue(manifest);
+	entryLoader.loadCragEditorEntry.mockRejectedValue(
+		new Error('Failed to read new-crag/new-crag.json: 404 Not Found')
+	);
 	api.downloadResultFile.mockImplementation(
 		async (_id, path) =>
 			new Blob([
@@ -66,15 +71,128 @@ it('imports reconstruction-only runs with durable model, cameras, telemetry and 
 		'project.json'
 	]);
 });
-it('adds a separate child without replacing edited routes', async () => {
+it('imports into the selected node without creating a child and preserves edited routes', async () => {
 	const source = createDraft('crag');
 	source.workspace.topo = { routes: [{ id: 'manual' }] };
 	await draftsState.save(source);
 	const result = await importProcessingResult('run', source.id);
 	const saved = await draftsState.get(result.id);
-	expect(saved.workspace.topo.routes).toEqual([{ id: 'manual' }]);
-	expect(saved.workspace.childEntries).toHaveLength(1);
-	expect(result.nodeId).not.toBe(source.activeNodeId);
+	expect(saved.workspace.topo.routes).toEqual([expect.objectContaining({ id: 'manual' })]);
+	expect(saved.workspace.childEntries).toHaveLength(0);
+	expect(result.nodeId).toBe(source.activeNodeId);
+	expect(saved.contexts[result.nodeId].glbBlob).toBeInstanceOf(Blob);
+	expect(saved.processingImports[result.nodeId].processingId).toBe('run');
+});
+it('imports directly into an existing selected sector without adding a child sector', async () => {
+	const source = createDraft('crag');
+	const sector = {
+		clientId: 'sector-node-1',
+		entry: {
+			type: 'Feature',
+			geometry: { type: 'Point', coordinates: [15.8, 47.8] },
+			properties: { id: 'north-wall', name: 'North Wall', kind: 'sector' }
+		},
+		path: 'new-crag',
+		childEntries: [],
+		topo: { routes: [{ id: 'existing-route', name: 'Existing' }] },
+		access: null,
+		dirtyPaths: [],
+		removedPaths: [],
+		images: [],
+		documentsLoaded: true,
+		detailsLoaded: true
+	};
+	source.workspace.childEntries.push(sector);
+	source.activeNodeId = sector.clientId;
+	await draftsState.save(source);
+	api.getProcessingResults.mockResolvedValue({
+		...manifest,
+		entryPath: 'new-crag/north-wall'
+	});
+
+	const result = await importProcessingResult('run', source.id);
+	const saved = await draftsState.get(result.id);
+	const importedSector = saved.workspace.childEntries[0];
+	expect(result.nodeId).toBe('sector-node-1');
+	expect(saved.activeNodeId).toBe('sector-node-1');
+	expect(importedSector.childEntries).toEqual([]);
+	expect(importedSector.entry.properties.name).toBe('North Wall');
+	expect(importedSector.entry.geometry.coordinates).toEqual([15.8, 47.8]);
+	expect(importedSector.topo.routes).toEqual([expect.objectContaining({ id: 'existing-route' })]);
+	expect(saved.contexts['sector-node-1'].glbBlob).toBeInstanceOf(Blob);
+});
+it('loads an existing entry when importing without a source draft', async () => {
+	api.getProcessingResults.mockResolvedValue({
+		...manifest,
+		entryPath: 'austria/wall/sector-a'
+	});
+	entryLoader.loadCragEditorEntry.mockResolvedValue({
+		workspace: {
+			clientId: 'root-node',
+			id: 'austria',
+			path: '',
+			entry: null,
+			childEntries: [
+				{
+					clientId: 'wall-node',
+					id: 'wall',
+					path: 'austria',
+					entry: null,
+					childEntries: [
+						{
+							clientId: 'sector-a-node',
+							id: 'sector-a',
+							path: 'austria/wall',
+							sourcePath: 'austria/wall/sector-a',
+							entry: {
+								type: 'Feature',
+								geometry: { type: 'Point', coordinates: [15.5, 47.5] },
+								properties: { id: 'sector-a', name: 'Sector A', kind: 'sector' }
+							},
+							childEntries: [],
+							topo: { routes: [{ id: 'r1', name: 'Route 1' }] },
+							access: null,
+							dirtyPaths: [],
+							removedPaths: [],
+							images: [],
+							documentsLoaded: true,
+							detailsLoaded: true
+						}
+					],
+					topo: null,
+					access: null,
+					dirtyPaths: [],
+					removedPaths: [],
+					images: []
+				}
+			],
+			topo: null,
+			access: null,
+			dirtyPaths: [],
+			removedPaths: [],
+			images: []
+		},
+		activeWorkspaceEntryPath: 'austria/wall/sector-a',
+		activeMetadataTarget: 'austria/wall/sector-a'
+	});
+
+	const { reviewActions } = await import('./review-package');
+	const result = await importProcessingResult('run');
+	const saved = await draftsState.get(result.id);
+	expect(result.nodeId).toBe('sector-a-node');
+	expect(saved.activeNodeId).toBe('sector-a-node');
+	const sectorNode = saved.workspace.childEntries[0].childEntries[0];
+	expect(sectorNode.childEntries).toEqual([]);
+	expect(sectorNode.entry.properties.name).toBe('Sector A');
+	expect(sectorNode.topo.routes).toEqual([expect.objectContaining({ id: 'r1' })]);
+	const actions = await reviewActions(saved);
+	expect(actions).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({ action: 'write', path: 'austria/wall/sector-a/sector-a-topo.json' }),
+			expect.objectContaining({ action: 'write', path: 'austria/wall/sector-a/sector-a.glb' })
+		])
+	);
+	expect(actions.some((action) => action.path.includes('reconstruction-'))).toBe(false);
 });
 it('keeps drafts intact when result downloads fail', async () => {
 	const source = createDraft('crag');
@@ -138,10 +256,10 @@ it('publishes imported files through the ordinary draft action plan', async () =
 		expect.arrayContaining([
 			expect.objectContaining({
 				action: 'write',
-				path: expect.stringMatching(/^new-crag\/reconstruction-[^/]+\/reconstruction-[^/]+\.json$/)
+				path: 'new-crag/new-crag.json'
 			}),
-			expect.objectContaining({ action: 'write', path: expect.stringMatching(/-topo\.json$/) }),
-			expect.objectContaining({ action: 'write', path: expect.stringMatching(/\.glb$/) })
+			expect.objectContaining({ action: 'write', path: 'new-crag/new-crag-topo.json' }),
+			expect.objectContaining({ action: 'write', path: 'new-crag/new-crag.glb' })
 		])
 	);
 	expect(actions.every((action) => !action.path.startsWith('processing/'))).toBe(true);

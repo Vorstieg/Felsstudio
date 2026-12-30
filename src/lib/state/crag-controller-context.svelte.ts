@@ -5,6 +5,7 @@ import type { useCragGeometryEditor } from '$lib/components/editor/crag/use-crag
 import type { useCragAccessEditor } from '$lib/components/editor/crag/use-crag-access-editor.svelte.ts';
 import type { createCragSectorTool } from '$lib/components/editor/crag/CragSectorTool.svelte.ts';
 import type { createCragRouteTool } from '$lib/components/editor/crag/CragRouteTool.svelte.ts';
+import type { useCrag3DModels } from '$lib/components/editor/crag/use-crag-3d-models.svelte.ts';
 import type { CragSelection } from '$lib/components/editor/crag/crag-route-types.ts';
 
 export const CRAG_EDITOR_TOOLS = Symbol('crag-editor-tools');
@@ -15,6 +16,7 @@ export type CragEditorTools = {
 	geometryEditor: ReturnType<typeof useCragGeometryEditor>;
 	routeTool: ReturnType<typeof createCragRouteTool>;
 	accessEditor: ReturnType<typeof useCragAccessEditor>;
+	model3DEditor: ReturnType<typeof useCrag3DModels>;
 	actions: {
 		back: () => void;
 		undo: () => boolean;

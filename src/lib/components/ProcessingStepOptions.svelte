@@ -9,6 +9,9 @@
 		ProcessingControl
 	} from '$lib/api/processing';
 	import { processingSteps } from '$lib/assets/js/processing-options';
+
+	const VIDEO_KEYS = new Set(['videoFrameIntervalSeconds', 'videoStartSeconds', 'videoEndSeconds']);
+
 	let {
 		controls,
 		values = {},
@@ -16,6 +19,7 @@
 		fromStep = 'preparing',
 		engine,
 		detection = true,
+		hasVideos = true,
 		disabled = false,
 		onchange
 	}: {
@@ -25,12 +29,16 @@
 		fromStep?: ProcessingStep;
 		engine: ReconstructionEngine;
 		detection?: boolean;
+		hasVideos?: boolean;
 		disabled?: boolean;
 		onchange: (_values: ProcessingOptions) => void;
 	} = $props();
+
 	let form: HTMLDivElement;
+
 	const value = (step: ProcessingStep, key: string, control: ProcessingControl) =>
 		values[step]?.[key] ?? source[step]?.[key] ?? control.default;
+
 	// Null is an explicit request to restore the preset, rather than inherit the source override.
 	const current = (step: ProcessingStep, key: string, control: ProcessingControl) =>
 		values[step]?.[key] !== undefined
@@ -38,18 +46,36 @@
 			: source[step]?.[key] !== undefined
 				? source[step]![key]
 				: control.default;
+
 	function change(step: ProcessingStep, key: string, next: OptionValue) {
 		onchange({ ...values, [step]: { ...values[step], [key]: next } });
 	}
-	function visible(step: ProcessingStep, control: ProcessingControl) {
+
+	function visible(step: ProcessingStep, key: string, control: ProcessingControl) {
+		if (!hasVideos && step === 'preparing' && VIDEO_KEYS.has(key)) return false;
 		return (
 			(!control.engines || control.engines.includes(engine)) &&
 			(!control.when ||
 				Object.entries(control.when).every(
-					([key, expected]) => value(step, key, controls[step][key]) === expected
+					([depKey, expected]) => value(step, depKey, controls[step][depKey]) === expected
 				))
 		);
 	}
+
+	function visibleEntries(step: ProcessingStep, advanced: boolean) {
+		return Object.entries(controls[step]).filter(
+			([key, control]) => Boolean(control.advanced) === advanced && visible(step, key, control)
+		);
+	}
+
+	function activeOverrideCount(step: ProcessingStep) {
+		return visibleEntries(step, true).filter(([key, control]) => {
+			const val = current(step, key, control);
+			if (Array.isArray(val)) return val.length > 0;
+			return val !== null && val !== undefined && val !== control.default;
+		}).length;
+	}
+
 	export function validate() {
 		for (const input of form.querySelectorAll<
 			HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
@@ -63,6 +89,7 @@
 		}
 		return true;
 	}
+
 	function endMinimum() {
 		const start = Number(
 			current('preparing', 'videoStartSeconds', controls.preparing.videoStartSeconds)
@@ -72,12 +99,12 @@
 </script>
 
 {#snippet field(step: ProcessingStep, key: string, control: ProcessingControl)}
-	<label class="block space-y-1 text-body-text">
-		<span class="text-ui-label"
-			>{key === 'method' ? $_('processing.placement') : control.label}{control.unit
+	<label class="option-field">
+		<span class="option-label">
+			{key === 'method' ? $_('processing.placement') : control.label}{control.unit
 				? ` (${control.unit})`
-				: ''}</span
-		>
+				: ''}
+		</span>
 		{#if control.enum}
 			<select
 				aria-label={key === 'method' ? $_('processing.placement') : control.label}
@@ -97,15 +124,15 @@
 			>
 				{#if control.nullable}<option value="">{$_('processing.use_default')}</option>{/if}
 				{#each control.enum as option}
-					<option value={option}
-						>{key === 'method'
-							? $_(`processing.placement_${option}`)
-							: option}{control.experimentalValues?.includes(option) && key !== 'method'
+					<option value={option}>
+						{key === 'method' ? $_(`processing.placement_${option}`) : option}{control.experimentalValues?.includes(
+							option
+						) && key !== 'method'
 							? ` · ${$_('processing.experimental')}`
 							: ''}{control.advancedValues?.includes(option)
 							? ` · ${$_('processing.advanced')}`
-							: ''}</option
-					>
+							: ''}
+					</option>
 				{/each}
 			</select>
 		{:else if control.type === 'array'}
@@ -150,39 +177,129 @@
 					)}
 			/>
 		{/if}
-		{#if control.description}<span class="block text-micro-data text-warm-gray-500"
-				>{control.description}</span
-			>{/if}
+		{#if control.description}
+			<span class="option-help">{control.description}</span>
+		{/if}
 	</label>
 {/snippet}
 
-<div bind:this={form} class="space-y-4">
+<div bind:this={form} class="step-options">
 	{#each processingSteps.slice(processingSteps.indexOf(fromStep)) as step}
 		{#if detection || !['detecting', 'positioning'].includes(step)}
-			<fieldset class="space-y-3 rounded-sm border border-black/10 p-3" {disabled}>
-				<legend class="px-1 text-ui-label">{$_(`processing.stage_${step}`)}</legend>
-				{#each Object.entries(controls[step]).filter(([, control]) => !control.advanced) as [key, control]}
-					{#if visible(step, control)}{@render field(step, key, control)}{/if}
-				{/each}
-				{#if Object.values(controls[step]).some((control) => control.advanced && visible(step, control))}
-					<details class="space-y-3">
-						<summary class="cursor-pointer text-ui-label">{$_('processing.advanced')}</summary>
-						{#each Object.entries(controls[step]).filter(([, control]) => control.advanced) as [key, control]}
-							{#if visible(step, control)}{@render field(step, key, control)}{/if}
-						{/each}
-					</details>
-				{/if}
-			</fieldset>
+			{@const primaryFields = visibleEntries(step, false)}
+			{@const advancedFields = visibleEntries(step, true)}
+			{#if primaryFields.length > 0 || advancedFields.length > 0}
+				{@const overrides = activeOverrideCount(step)}
+				<fieldset class="step-group" {disabled}>
+					<legend class="step-legend">{$_(`processing.stage_${step}`)}</legend>
+					{#if primaryFields.length > 0}
+						<div class="step-fields">
+							{#each primaryFields as [key, control]}
+								{@render field(step, key, control)}
+							{/each}
+						</div>
+					{/if}
+					{#if advancedFields.length > 0}
+						<details class="step-advanced">
+							<summary class="step-advanced-summary">
+								<span>{$_('processing.advanced')}</span>
+								{#if overrides > 0}
+									<span class="override-badge">{overrides}</span>
+								{/if}
+							</summary>
+							<div class="step-fields mt-2.5">
+								{#each advancedFields as [key, control]}
+									{@render field(step, key, control)}
+								{/each}
+							</div>
+						</details>
+					{/if}
+				</fieldset>
+			{/if}
 		{/if}
 	{/each}
 </div>
 
 <style>
+	.step-options {
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+	}
+	.step-group {
+		border: 0;
+		border-top: 1px solid rgba(0, 0, 0, 0.08);
+		padding: 12px 0 0;
+		margin: 0;
+	}
+	.step-legend {
+		padding: 0 6px 0 0;
+		font-size: 10px;
+		font-weight: 700;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		color: #615d59;
+	}
+	.step-fields {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		margin-top: 8px;
+	}
+	.option-field {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+	.option-label {
+		font-size: 12px;
+		font-weight: 600;
+		color: rgba(0, 0, 0, 0.9);
+	}
+	.option-help {
+		font-size: 11px;
+		line-height: 1.45;
+		color: #615d59;
+	}
+	.step-advanced {
+		margin-top: 10px;
+		border-radius: 2px;
+		border: 1px solid rgba(0, 0, 0, 0.08);
+		background: rgba(0, 0, 0, 0.02);
+		padding: 8px 10px;
+	}
+	.step-advanced-summary {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		cursor: pointer;
+		font-size: 11px;
+		font-weight: 600;
+		color: #615d59;
+		user-select: none;
+	}
+	.step-advanced-summary:hover {
+		color: rgba(0, 0, 0, 0.95);
+	}
+	.override-badge {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 18px;
+		height: 18px;
+		padding: 0 5px;
+		border-radius: 2px;
+		background: #0075de;
+		color: white;
+		font-size: 10px;
+		font-weight: 700;
+	}
 	.reconstruction-input {
 		border: 1px solid rgba(0, 0, 0, 0.1);
 		border-radius: 2px;
 		background: rgba(0, 0, 0, 0.05);
-		padding: 8px;
+		padding: 7px 8px;
 		color: rgba(0, 0, 0, 0.95);
 		font: 400 13px var(--font-sans);
 		text-transform: none;

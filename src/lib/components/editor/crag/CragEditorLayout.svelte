@@ -101,7 +101,12 @@
 
 <div style="--tool-options-top: 7.5rem;">
 	{#if toolOptionsOpen && activeTool === 'geometry'}
-		<CragGeometryToolOptions open={toolOptionsOpen} onClose={() => (toolOptionsOpen = false)} />
+		<CragGeometryToolOptions
+			open={toolOptionsOpen}
+			{mapStyle}
+			onSelectSatellite={() => (mapStyle = 'satellite')}
+			onClose={() => (toolOptionsOpen = false)}
+		/>
 	{/if}
 
 	{#if trackEditor.sessionActive}

@@ -36,7 +36,6 @@
 	const editorState = provideTopo2DEditorState(createTopo2DEditorState());
 	let customIconFileInput = $state<HTMLInputElement | null>(null);
 	let toolOptionsOpen = $state(false);
-	let showMapModal = $state(false);
 	let editor2D = $state<ReturnType<typeof Topo2DEditor> | null>(null);
 	let routeTool = $derived.by(() => {
 		const tool = editor2D?.getCurrentTool();
@@ -558,7 +557,6 @@
 {/if}
 
 <TopoPropertiesPanel
-	bind:showMapModal
 	bind:drawingTarget={editorState.ui.drawingTarget}
 	bind:activeTool={editorState.ui.activeTool}
 	bind:toolOptionsOpen

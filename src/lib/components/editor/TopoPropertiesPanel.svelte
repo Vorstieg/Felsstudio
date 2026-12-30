@@ -5,6 +5,7 @@
 	import type { Topo2DEditorDocument } from '$lib/state/topo-2d-editor-initial-state.ts';
 	import type { TopoDrawingTarget } from '$lib/state/topo-drawing-target.ts';
 	import { getTopo2DEditorState } from '$lib/state/topo-2d-editor-state.svelte.ts';
+	import { filterUnplacedClusters } from '$lib/assets/js/clustering.ts';
 	const editorState = getTopo2DEditorState();
 	let topo = $derived(editorState.topo);
 	const ui = editorState.ui;
@@ -14,7 +15,6 @@
 	import TopoFixpointsPanel from './topo-properties/TopoFixpointsPanel.svelte';
 
 	type Props = {
-		showMapModal?: boolean;
 		drawingTarget?: TopoDrawingTarget | null;
 		activeTool?: string;
 		toolOptionsOpen?: boolean;
@@ -24,7 +24,6 @@
 	};
 
 	let {
-		showMapModal = $bindable(false),
 		drawingTarget = $bindable(null),
 		activeTool = $bindable('route'),
 		toolOptionsOpen = $bindable(false),
@@ -46,17 +45,7 @@
 	let routes = $derived(topo.routes);
 	let aiSuggestions = $derived.by(() => {
 		if (activeTool !== 'ai-bolts' || !editorState.clustering.clusters) return [];
-		return editorState.clustering.clusters.filter((cluster) => {
-			return !topo.fixPoints.some((fixpoint) => {
-				if (!Array.isArray(fixpoint.position3D) || fixpoint.position3D.length < 3) return false;
-				const dist = Math.sqrt(
-					Math.pow(fixpoint.position3D[0] - cluster.anchor[0], 2) +
-						Math.pow(fixpoint.position3D[1] - cluster.anchor[1], 2) +
-						Math.pow(fixpoint.position3D[2] - cluster.anchor[2], 2)
-				);
-				return dist < 0.1;
-			});
-		});
+		return filterUnplacedClusters(editorState.clustering.clusters, topo.fixPoints);
 	});
 
 	$effect(() => {
@@ -191,7 +180,6 @@
 		<div class="flex flex-col gap-2.5 pb-2">
 			{#if activeTab === 'info'}
 				<TopoInfoPanel
-					bind:showMapModal
 					{showJsonEditor}
 					bind:topoJsonText
 					{topoJsonError}

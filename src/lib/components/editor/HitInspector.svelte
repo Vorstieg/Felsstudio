@@ -1,12 +1,24 @@
 <script lang="ts">
 	import CropImage from './CropImage.svelte';
 	import { getTopo2DEditorState } from '$lib/state/topo-2d-editor-state.svelte.ts';
+	import {
+		clusterColorForClass,
+		filterUnplacedClusters,
+		upsertClusterOverride
+	} from '$lib/assets/js/clustering.ts';
 	import type { ClusteringHit } from '$lib/state/clustering-types.ts';
 	const topoSession = getTopo2DEditorState();
 	import { _ } from 'svelte-i18n';
 
-	let selectedCluster = $derived(
-		topoSession.clustering.clusters.find((c) => c.id === topoSession.clustering.lockedClusterId)
+	let clusters = $derived(
+		filterUnplacedClusters(topoSession.clustering.clusters, topoSession.topo.fixPoints)
+	);
+	let selectedIndex = $derived(
+		clusters.findIndex((c) => c.id === topoSession.clustering.lockedClusterId)
+	);
+	let selectedCluster = $derived(selectedIndex >= 0 ? clusters[selectedIndex] : undefined);
+	let isAnchor = $derived(
+		selectedCluster?.class === 'anchor' || selectedCluster?.class === 'belay'
 	);
 
 	let activeHitIdx = $state<number | null>(null);
@@ -24,6 +36,52 @@
 		topoSession.clustering.selectedClusterId = null;
 		activeHitIdx = null;
 		hoveredHitIdx = null;
+	}
+
+	function stepCluster(delta: number) {
+		if (!clusters.length) return;
+		const baseIdx = selectedIndex >= 0 ? selectedIndex : 0;
+		const nextIdx = (baseIdx + delta + clusters.length) % clusters.length;
+		const next = clusters[nextIdx];
+		topoSession.clustering.lockedClusterId = next.id;
+		topoSession.clustering.selectedClusterId = next.id;
+		activeHitIdx = null;
+		hoveredHitIdx = null;
+	}
+
+	function reclassify(nextClass: 'bolt' | 'anchor') {
+		if (!selectedCluster) return;
+		const radius = Math.max(0.5, topoSession.clustering.radius * 1.5);
+		topoSession.clustering.clusterOverrides = upsertClusterOverride(
+			topoSession.clustering.clusterOverrides || [],
+			selectedCluster.anchor,
+			{ class: nextClass, dismissed: false },
+			radius
+		);
+		// Update immediately in place so 3D marker & UI reflect it without losing focus
+		selectedCluster.class = nextClass;
+		selectedCluster.color = clusterColorForClass(nextClass);
+	}
+
+	function dismissCluster() {
+		if (!selectedCluster) return;
+		const nextTarget =
+			clusters.length > 1 ? clusters[(selectedIndex + 1) % clusters.length] : null;
+		const radius = Math.max(0.5, topoSession.clustering.radius * 1.5);
+		topoSession.clustering.clusterOverrides = upsertClusterOverride(
+			topoSession.clustering.clusterOverrides || [],
+			selectedCluster.anchor,
+			{ dismissed: true },
+			radius
+		);
+		activeHitIdx = null;
+		hoveredHitIdx = null;
+		if (nextTarget && nextTarget.id !== selectedCluster.id) {
+			topoSession.clustering.lockedClusterId = nextTarget.id;
+			topoSession.clustering.selectedClusterId = nextTarget.id;
+		} else {
+			close();
+		}
 	}
 
 	function getCropSrc(hit: ClusteringHit): string | null {
@@ -74,18 +132,37 @@
 	}
 
 	function handleKeyDown(e: KeyboardEvent) {
-		if (!selectedCluster || !selectedCluster.members.length) return;
+		if (!selectedCluster) return;
+		const tag = (e.target as HTMLElement | null)?.tagName;
+		if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
 		const key = e.key;
-
-		if (key === 'ArrowLeft') {
+		if (key === 'Escape') {
+			e.preventDefault();
+			close();
+		} else if (key === 'b' || key === 'B') {
+			e.preventDefault();
+			reclassify('bolt');
+		} else if (key === 'a' || key === 'A') {
+			e.preventDefault();
+			reclassify('anchor');
+		} else if (key === 'Delete' || key === 'Backspace') {
+			e.preventDefault();
+			dismissCluster();
+		} else if (key === '[') {
+			e.preventDefault();
+			stepCluster(-1);
+		} else if (key === ']') {
+			e.preventDefault();
+			stepCluster(1);
+		} else if (key === 'ArrowLeft' && selectedCluster.members.length) {
 			e.preventDefault();
 			let currentIdx = activeHitIdx ?? 0;
 			currentIdx =
 				(currentIdx - 1 + selectedCluster.members.length) % selectedCluster.members.length;
 			activeHitIdx = currentIdx;
 			hoveredHitIdx = null;
-		} else if (key === 'ArrowRight') {
+		} else if (key === 'ArrowRight' && selectedCluster.members.length) {
 			e.preventDefault();
 			let currentIdx = activeHitIdx ?? 0;
 			currentIdx = (currentIdx + 1) % selectedCluster.members.length;
@@ -150,21 +227,73 @@
 		class="fixed bottom-2 left-2 right-2 z-50 flex items-center h-16 panel shadow-panel bg-white p-1 animate-in slide-in-from-bottom-2 border-black/15"
 	>
 		<div
-			class="flex items-center gap-2.5 px-3 border-r border-black/15 h-8 flex-shrink-0 min-w-[140px]"
+			class="flex items-center gap-2.5 px-3 border-r border-black/15 h-10 flex-shrink-0"
 		>
-			<div
-				class="w-2 h-2 rounded-sm shadow-sm border border-white/20"
-				style="background-color: {selectedCluster.color}"
-			></div>
-			<div class="flex flex-col justify-center">
-				<h2 class="text-section-title leading-none uppercase !text-[12px]">
-					{selectedCluster.class}
-				</h2>
-				<p class="text-ui-label uppercase tracking-tighter mt-0.5">
-					{selectedCluster.members.length}
-					{$_('ui.observations')}
-				</p>
+			<div class="flex items-center gap-1">
+				<button
+					type="button"
+					onclick={() => stepCluster(-1)}
+					aria-label={$_('ui.ai_prev_marker')}
+					title={`${$_('ui.ai_prev_marker')} ([)`}
+					class="w-7 h-7 flex items-center justify-center rounded-sm border border-black/10 bg-black/[0.04] hover:bg-black/10 text-near-black transition-none cursor-pointer"
+				>
+					<i class="fa-solid fa-chevron-left text-[10px]" aria-hidden="true"></i>
+				</button>
+				<span class="text-micro-data font-mono text-warm-gray-500 px-1">
+					{selectedIndex + 1}/{clusters.length}
+				</span>
+				<button
+					type="button"
+					onclick={() => stepCluster(1)}
+					aria-label={$_('ui.ai_next_marker')}
+					title={`${$_('ui.ai_next_marker')} (])`}
+					class="w-7 h-7 flex items-center justify-center rounded-sm border border-black/10 bg-black/[0.04] hover:bg-black/10 text-near-black transition-none cursor-pointer"
+				>
+					<i class="fa-solid fa-chevron-right text-[10px]" aria-hidden="true"></i>
+				</button>
 			</div>
+
+			<!-- Semantic Bolt / Anchor Reclassification Toggle -->
+			<div
+				class="inline-flex items-center rounded-sm border border-black/10 bg-black/[0.04] p-0.5"
+				role="group"
+				aria-label={$_('ui.ai_reclassify')}
+			>
+				<button
+					type="button"
+					onclick={() => reclassify('bolt')}
+					aria-pressed={!isAnchor}
+					title="B"
+					class="flex items-center gap-1.5 rounded-sm px-2.5 py-1 text-[11px] font-semibold transition-none cursor-pointer {!isAnchor
+						? 'bg-[#0075de] text-white shadow-xs'
+						: 'text-warm-gray-500 hover:text-near-black'}"
+				>
+					<span class="w-2 h-2 rounded-full {!isAnchor ? 'bg-white' : 'bg-[#0075de]'}"></span>
+					{$_('topo.fixpoints.bolt')}
+				</button>
+				<button
+					type="button"
+					onclick={() => reclassify('anchor')}
+					aria-pressed={isAnchor}
+					title="A"
+					class="flex items-center gap-1.5 rounded-sm px-2.5 py-1 text-[11px] font-semibold transition-none cursor-pointer {isAnchor
+						? 'bg-[#f97316] text-white shadow-xs'
+						: 'text-warm-gray-500 hover:text-near-black'}"
+				>
+					<span class="w-2 h-2 rotate-45 {!isAnchor ? 'bg-[#f97316]' : 'bg-white'}"></span>
+					{$_('topo.fixpoints.belay')}
+				</button>
+			</div>
+
+			<button
+				type="button"
+				onclick={dismissCluster}
+				title={`${$_('ui.ai_dismiss_marker')} (Del)`}
+				class="flex items-center gap-1.5 rounded-sm border border-black/10 bg-black/[0.04] px-2.5 py-1.5 text-[11px] font-semibold text-warm-gray-500 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 transition-none cursor-pointer"
+			>
+				<i class="fa-solid fa-eye-slash text-[10px]" aria-hidden="true"></i>
+				{$_('ui.ai_dismiss_marker')}
+			</button>
 		</div>
 
 		<div class="flex-1 flex items-center gap-1 overflow-x-auto custom-scrollbar px-3 h-full">

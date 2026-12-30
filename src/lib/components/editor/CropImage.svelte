@@ -49,12 +49,17 @@
 		let url: string | undefined;
 		void draft
 			?.loadProcessingCrop(source)
-			.then((blob) => {
+			.then(async (blob) => {
+				const readyBlob =
+					typeof blob.arrayBuffer === 'function'
+						? new Blob([await blob.arrayBuffer()], { type: blob.type || 'image/jpeg' })
+						: blob;
 				if (disposed) return;
-				url = URL.createObjectURL(blob);
+				url = URL.createObjectURL(readyBlob);
 				resolved = url;
 			})
-			.catch(() => {
+			.catch((err) => {
+				console.warn('Failed to load bolt crop image', source, err);
 				if (!disposed) failed = true;
 			});
 		return () => {

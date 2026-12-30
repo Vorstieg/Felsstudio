@@ -1,4 +1,9 @@
-import type { ClusteringHit, Point3, TopoCluster } from '$lib/state/clustering-types.ts';
+import type {
+	ClusterOverride,
+	ClusteringHit,
+	Point3,
+	TopoCluster
+} from '$lib/state/clustering-types.ts';
 import type {
 	Topo2DEditorClustering,
 	TopoGpsPosition
@@ -47,10 +52,99 @@ export function getHSL(q: number): string {
 	return 'hsl(' + h * 1.2 + ', 100%, 50%)';
 }
 
+export const BOLT_CLUSTER_COLOR = '#0075de';
+export const ANCHOR_CLUSTER_COLOR = '#f97316';
+
+export function clusterColorForClass(cls: string): string {
+	return cls === 'anchor' || cls === 'belay' ? ANCHOR_CLUSTER_COLOR : BOLT_CLUSTER_COLOR;
+}
+
+function resolveClusterClass(hits: ClusteringHit[]): string {
+	let anchorWeight = 0;
+	let totalWeight = 0;
+	const weights = new Map<string, number>();
+	for (const hit of hits) {
+		const w = Math.max(0.05, hit.conf || 0.1);
+		totalWeight += w;
+		const normalized = hit.class === 'belay' ? 'anchor' : hit.class;
+		if (normalized === 'anchor') anchorWeight += w;
+		weights.set(normalized, (weights.get(normalized) || 0) + w);
+	}
+	// Anchors are often only recognized as anchors from select angles while other views look like a bolt.
+	if (anchorWeight > 0 && anchorWeight / Math.max(totalWeight, 1e-6) >= 0.35) {
+		return 'anchor';
+	}
+	let bestClass = hits[0]?.class || 'bolt';
+	let bestWeight = -1;
+	for (const [cls, w] of weights.entries()) {
+		if (w > bestWeight) {
+			bestWeight = w;
+			bestClass = cls;
+		}
+	}
+	return bestClass;
+}
+
+export function applyClusterOverrides(
+	clusters: TopoCluster[],
+	overrides: readonly ClusterOverride[] | null | undefined,
+	matchRadius = 0.5
+): TopoCluster[] {
+	if (!overrides?.length) return clusters;
+	const result: TopoCluster[] = [];
+	for (const cluster of clusters) {
+		let best: ClusterOverride | null = null;
+		let bestDist = matchRadius;
+		for (const ov of overrides) {
+			const d = dist(cluster.anchor, ov.anchor);
+			if (d <= bestDist) {
+				bestDist = d;
+				best = ov;
+			}
+		}
+		if (best?.dismissed) continue;
+		if (best?.class) {
+			result.push({
+				...cluster,
+				class: best.class,
+				color: clusterColorForClass(best.class)
+			});
+		} else {
+			result.push(cluster);
+		}
+	}
+	return result;
+}
+
+export function upsertClusterOverride(
+	overrides: readonly ClusterOverride[],
+	anchor: Point3,
+	patch: { class?: 'bolt' | 'anchor'; dismissed?: boolean },
+	matchRadius = 0.5
+): ClusterOverride[] {
+	const next = overrides.map((o) => ({ ...o, anchor: [...o.anchor] as Point3 }));
+	let bestIdx = -1;
+	let bestDist = matchRadius;
+	for (let i = 0; i < next.length; i++) {
+		const d = dist(next[i].anchor, anchor);
+		if (d <= bestDist) {
+			bestDist = d;
+			bestIdx = i;
+		}
+	}
+	if (bestIdx >= 0) {
+		next[bestIdx] = { ...next[bestIdx], ...patch };
+	} else {
+		next.push({ anchor: [...anchor] as Point3, ...patch });
+	}
+	return next;
+}
+
 export function runClusteringPipeline(
 	allHits: ClusteringHit[],
 	params: ClusteringParams,
-	gpsData: Record<string, TopoGpsPosition> | null = null
+	gpsData: Record<string, TopoGpsPosition> | null = null,
+	overrides: readonly ClusterOverride[] | null = null
 ): { clusters: TopoCluster[]; stats: ClusteringStats } {
 	const {
 		radius,
@@ -108,12 +202,12 @@ export function runClusteringPipeline(
 		});
 	}
 
-	// 2. Spatial Clustering
+	// 2. Spatial Clustering (merge nearby detections regardless of mixed bolt/anchor predictions)
 	const tempClusters: CandidateCluster[] = [];
 	h4.forEach((h) => {
 		let found = false;
 		for (const c of tempClusters) {
-			if (dist(h.pos, c.anchor) < radius && c.class === h.class) {
+			if (dist(h.pos, c.anchor) < radius) {
 				if (!c.members.some((m) => m.img === h.img)) {
 					c.members.push(h);
 					found = true;
@@ -143,12 +237,13 @@ export function runClusteringPipeline(
 	stats.finalClusters = finalCandidates.length;
 
 	// 4. Finalize Cluster properties
-	const finalClusters: TopoCluster[] = finalCandidates.map((c, idx) => {
+	const rawFinalClusters: TopoCluster[] = finalCandidates.map((c, idx) => {
 		const hts = c.members;
 		const conf = (hts.reduce((a, b) => a + b.conf, 0) / hts.length) * 100;
+		const resolvedClass = resolveClusterClass(hts);
 		return {
 			id: `cluster-${idx}`,
-			class: c.class,
+			class: resolvedClass,
 			members: hts,
 			spread_val: c.spread_val ?? 0,
 			conf,
@@ -158,9 +253,42 @@ export function runClusteringPipeline(
 				hts.reduce((sum, hit) => sum + hit.pos[1], 0) / hts.length,
 				hts.reduce((sum, hit) => sum + hit.pos[2], 0) / hts.length
 			],
-			color: getHSL(Math.min(100, conf + hts.length * 2))
+			color: clusterColorForClass(resolvedClass)
 		};
 	});
 
+	const finalClusters = applyClusterOverrides(
+		rawFinalClusters,
+		overrides,
+		Math.max(0.5, radius * 1.5)
+	);
+	stats.finalClusters = finalClusters.length;
+
 	return { clusters: finalClusters, stats };
+}
+
+type PlacedFixPointLike = { position3D?: unknown; position?: unknown };
+
+export function isClusterPlaced(
+	cluster: Pick<TopoCluster, 'anchor'>,
+	fixPoints: readonly PlacedFixPointLike[],
+	tolerance = 0.1
+): boolean {
+	return fixPoints.some((fp) => {
+		const pos = Array.isArray(fp.position3D) ? fp.position3D : fp.position;
+		if (!Array.isArray(pos) || pos.length < 3) return false;
+		const dx = Number(pos[0]) - cluster.anchor[0];
+		const dy = Number(pos[1]) - cluster.anchor[1];
+		const dz = Number(pos[2]) - cluster.anchor[2];
+		return Number.isFinite(dx) && Number.isFinite(dy) && Number.isFinite(dz) && Math.hypot(dx, dy, dz) < tolerance;
+	});
+}
+
+export function filterUnplacedClusters<T extends Pick<TopoCluster, 'anchor'>>(
+	clusters: readonly T[],
+	fixPoints: readonly PlacedFixPointLike[],
+	tolerance = 0.1
+): T[] {
+	if (!fixPoints.length) return [...clusters];
+	return clusters.filter((c) => !isClusterPlaced(c, fixPoints, tolerance));
 }

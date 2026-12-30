@@ -71,7 +71,7 @@ type AiCluster = {
 };
 
 export function createAiFixpoint(cluster: AiCluster): FixPoint & {
-	position: number[];
+	position3D: [number, number, number];
 	meta: {
 		ai_source: true;
 		confidence: number;
@@ -84,7 +84,7 @@ export function createAiFixpoint(cluster: AiCluster): FixPoint & {
 	return {
 		id: generateSymbolId(),
 		type,
-		position: [...cluster.anchor],
+		position3D: [cluster.anchor[0], cluster.anchor[1], cluster.anchor[2]],
 		meta: {
 			ai_source: true,
 			confidence: cluster.conf,

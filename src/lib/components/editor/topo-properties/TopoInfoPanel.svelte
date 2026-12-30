@@ -1,7 +1,10 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import { getTopo2DEditorState } from '$lib/state/topo-2d-editor-state.svelte.ts';
+	import { getDraftEditor } from '$lib/components/editor/use-draft-editor.svelte';
 
 	const editorState = getTopo2DEditorState();
+	const draft = getDraftEditor();
 	let topo = $derived(editorState.topo);
 	let coordinates = $derived(topo.coordinates ?? [0, 0, 0]);
 	import TagSelector from '$lib/components/ui/TagSelector.svelte';
@@ -23,7 +26,6 @@
 	import type { TerrainSnapshot } from '$lib/assets/js/flight-plan-snapshot.ts';
 
 	type Props = {
-		showMapModal?: boolean;
 		showJsonEditor?: boolean;
 		topoJsonText?: string;
 		topoJsonError?: string;
@@ -35,7 +37,6 @@
 	};
 
 	let {
-		showMapModal = $bindable(false),
 		showJsonEditor = false,
 		topoJsonText = $bindable(''),
 		topoJsonError = '',
@@ -45,6 +46,12 @@
 		onExportPng = null,
 		onExportPdf = null
 	}: Props = $props();
+
+	function openMapPlacement() {
+		if (!draft?.ready || draft.busy) return;
+		const target = `${draft.href('crags/editor')}&tool=geometry&style=satellite`;
+		void goto(target);
+	}
 
 	let includePhotoInExport = $state(true);
 	let exporting = $state(false);
@@ -174,38 +181,39 @@
 		{#if editorState.ui.editorMode === '3d'}
 			<div class="space-y-0.5">
 				<p class="text-ui-label block">{$_('ui.location')}</p>
+				<div
+					class="flex items-center gap-2 p-1.5 rounded-sm bg-black/5 border border-black/15 shadow-sm"
+				>
+					<button
+						type="button"
+						class="bg-creator-blue text-white hover:bg-creator-blue-active px-2.5 py-1.5 rounded-sm text-ui-label transition-none flex items-center gap-1.5 shadow-sm hover:shadow disabled:opacity-40"
+						disabled={!draft?.ready || draft.busy}
+						onclick={openMapPlacement}
+					>
+						<i class="fa-solid fa-map-location-dot opacity-60"></i>{$_('ui.open_map')}
+					</button>
+					<div class="flex-1 min-w-0 pr-1">
+						{#if coordinates[0] !== 0 || coordinates[1] !== 0}
+							<div
+								class="text-micro-data font-mono truncate leading-none text-near-black font-bold"
+							>
+								{coordinates[1].toFixed(5)}
+								, {coordinates[0].toFixed(5)}
+							</div>
+							<div
+								class="text-[9px] text-warm-gray-400 font-bold uppercase mt-1 leading-none tracking-tight"
+							>
+								{coordinates[2] ? coordinates[2].toFixed(0) : 0}m
+							</div>
+						{:else}
+							<div class="text-micro-data text-warm-gray-400 italic">
+								{$_('sun.no_geodata')}
+							</div>
+						{/if}
+					</div>
+				</div>
 				{#if Object.keys(editorState.clustering.gpsData || {}).length > 0}
 					<ClusteringMap />
-				{:else}
-					<div
-						class="flex items-center gap-2 p-1.5 rounded-sm bg-black/5 border border-black/15 shadow-sm"
-					>
-						<button
-							class="bg-creator-blue text-white hover:bg-creator-blue-active px-2.5 py-1.5 rounded-sm text-ui-label transition-none flex items-center gap-1.5 shadow-sm hover:shadow"
-							onclick={() => (showMapModal = true)}
-						>
-							<i class="fa-solid fa-map-location-dot opacity-60"></i>{$_('ui.open_map')}
-						</button>
-						<div class="flex-1 min-w-0 pr-1">
-							{#if coordinates[0] !== 0}
-								<div
-									class="text-micro-data font-mono truncate leading-none text-near-black font-bold"
-								>
-									{coordinates[1].toFixed(5)}
-									, {coordinates[0].toFixed(5)}
-								</div>
-								<div
-									class="text-[9px] text-warm-gray-400 font-bold uppercase mt-1 leading-none tracking-tight"
-								>
-									{coordinates[2] ? coordinates[2].toFixed(0) : 0}m
-								</div>
-							{:else}
-								<div class="text-micro-data text-warm-gray-400 italic">
-									{$_('sun.no_geodata')}
-								</div>
-							{/if}
-						</div>
-					</div>
 				{/if}
 			</div>
 		{/if}

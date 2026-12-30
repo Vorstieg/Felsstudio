@@ -59,3 +59,15 @@ it('hides earlier steps when reusing their outputs', () => {
 	expect(view.queryByLabelText('Minimum confidence')).toBeNull();
 	expect(view.getByLabelText('Bolt placement method')).toBeTruthy();
 });
+it('hides video sampling controls when hasVideos is false', () => {
+	const view = render(ProcessingStepOptions, {
+		controls: controls as ProcessingControls,
+		engine: 'odm',
+		hasVideos: false,
+		onchange: vi.fn()
+	});
+	expect(view.queryByLabelText('Video sampling interval')).toBeNull();
+	expect(view.queryByLabelText('Video start')).toBeNull();
+	expect(view.queryByLabelText('Video end')).toBeNull();
+	expect(view.getByLabelText('Reconstruction quality')).toBeTruthy();
+});

@@ -66,4 +66,61 @@ describe('suggestBoltChains', () => {
 		expect(suggestBoltChains([base, middle, end, point(2, -0.1, 'anchor')], 1)).toEqual([]);
 		expect(suggestBoltChains([base, middle, end, point(1, 0.2)], 1)).toEqual([]);
 	});
+
+	it('suggests shared anchors and shared starts in balanced mode without shortcut duplicates', () => {
+		// Shared anchor: two separate lines ending at the same belay
+		const anchor = point(6, 0, 'anchor');
+		const left1 = point(2, -1);
+		const left2 = point(4, -0.8);
+		const right1 = point(2, 1);
+		const right2 = point(4, 0.8);
+		const sharedAnchorChains = suggestBoltChains(
+			[left1, left2, right1, right2, anchor],
+			1,
+			{ sensitivity: 'balanced' }
+		);
+		expect(sharedAnchorChains).toContainEqual([left1, left2, anchor]);
+		expect(sharedAnchorChains).toContainEqual([right1, right2, anchor]);
+		expect(sharedAnchorChains).toHaveLength(2);
+
+		// Shared start (Y-split): two anchors sharing the lower two bolts
+		const base = point(0, 0);
+		const mid = point(2, 0);
+		const topL = point(4, -1);
+		const topR = point(4, 1);
+		const anchorL = point(6, -1, 'anchor');
+		const anchorR = point(6, 1, 'anchor');
+		const ySplitChains = suggestBoltChains(
+			[base, mid, topL, topR, anchorL, anchorR],
+			1,
+			{ sensitivity: 'balanced' }
+		);
+		expect(ySplitChains).toContainEqual([base, mid, topL, anchorL]);
+		expect(ySplitChains).toContainEqual([base, mid, topR, anchorR]);
+		expect(ySplitChains).toHaveLength(2);
+	});
+
+	it('suggests diamond link-up combinations and handles overhangs/slabs in balanced mode', () => {
+		const start = point(0, 0);
+		const midL = point(2, -1);
+		const midR = point(2, 1);
+		const top = point(4, 0);
+		const anchor = point(6, 0, 'anchor');
+		const diamond = suggestBoltChains([start, midL, midR, top, anchor], 1, {
+			sensitivity: 'balanced'
+		});
+		expect(diamond).toContainEqual([start, midL, top, anchor]);
+		expect(diamond).toContainEqual([start, midR, top, anchor]);
+
+		// 50° overhang/slab (dz = 1.2 * dy): rejected in strict, found in balanced
+		const overhang = [point(0, 0, 'bolt', 0), point(2, 0, 'bolt', 2.4), point(4, 0, 'anchor', 4.8)];
+		expect(suggestBoltChains(overhang, 1, { sensitivity: 'strict' })).toEqual([]);
+		expect(suggestBoltChains(overhang, 1, { sensitivity: 'balanced' })).toEqual([overhang]);
+	});
+
+	it('finds short 1-bolt + anchor routes in sensitive mode', () => {
+		const shortRoute = [point(0), point(2, 0, 'anchor')];
+		expect(suggestBoltChains(shortRoute, 1, { sensitivity: 'balanced' })).toEqual([]);
+		expect(suggestBoltChains(shortRoute, 1, { sensitivity: 'sensitive' })).toEqual([shortRoute]);
+	});
 });

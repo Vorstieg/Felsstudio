@@ -1,7 +1,7 @@
 import { Vector3 } from 'three';
 import type { FixPoint, FelsTopoDocument, Route, TextLabel } from '@vorstieg/fels-types/types';
 import type { OutlineDraft } from '$lib/assets/js/outline-geometry.ts';
-import type { ClusteringHit, DetectionRay, TopoCluster } from './clustering-types.ts';
+import type { ClusterOverride, ClusteringHit, DetectionRay, TopoCluster } from './clustering-types.ts';
 import type { TopoDrawingTarget } from './topo-drawing-target.ts';
 
 export type CustomTopoIcon = {
@@ -136,6 +136,7 @@ export interface Topo2DEditorClustering {
 	detectionRays: DetectionRay[];
 	rawHits: ClusteringHit[];
 	clusters: TopoCluster[];
+	clusterOverrides: ClusterOverride[];
 	selectedClusterId: string | number | null;
 	lockedClusterId: string | number | null;
 	cropsMap: Record<string, string>;
@@ -223,6 +224,7 @@ export function createInitialClustering(): Topo2DEditorClustering {
 		detectionRays: [],
 		rawHits: [],
 		clusters: [],
+		clusterOverrides: [],
 		selectedClusterId: null,
 		lockedClusterId: null,
 		cropsMap: {},

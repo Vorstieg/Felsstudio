@@ -34,3 +34,9 @@ export interface TopoCluster {
 	spread_val: number;
 	avg_angle: number;
 }
+
+export interface ClusterOverride {
+	anchor: Point3;
+	class?: 'bolt' | 'anchor';
+	dismissed?: boolean;
+}

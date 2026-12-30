@@ -68,6 +68,8 @@ export type ProcessingRun = {
 	stageCurrent?: number;
 	stageTotal?: number;
 	createdAt: string;
+	startedAt?: string;
+	finishedAt?: string;
 	cancelRequested?: boolean;
 	error?: string;
 };
