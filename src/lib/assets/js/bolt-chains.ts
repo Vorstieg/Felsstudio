@@ -233,7 +233,7 @@ function suggestRelaxedChains<T extends ChainPoint>(
 		const anchorChains: Array<{ chain: T[]; avgCost: number }> = [];
 		const path: T[] = [anchor];
 
-		function dfs(current: T, totalCost: number) {
+		const dfs = (current: T, totalCost: number) => {
 			if (anchorChains.length >= cfg.maxChainsPerAnchor) return;
 			const children = edges.get(current);
 			if (!children || children.length === 0) {
@@ -251,7 +251,7 @@ function suggestRelaxedChains<T extends ChainPoint>(
 				dfs(lower, totalCost + distance);
 				path.pop();
 			}
-		}
+		};
 
 		dfs(anchor, 0);
 		scored.push(...anchorChains);

@@ -49,9 +49,7 @@ export function applyBoltChain(
 		chain.slice(0, -1).some((cluster) => cluster.class !== 'bolt')
 	)
 		return false;
-	const points3D = (customPoints3D ?? chain.map(({ anchor }) => anchor)).map(
-		(p): Point3 => [...p]
-	);
+	const points3D = (customPoints3D ?? chain.map(({ anchor }) => anchor)).map((p): Point3 => [...p]);
 	if (
 		!isLinePath(points3D) ||
 		points3D.some((p) => p.length !== 3 || !p.every(Number.isFinite)) ||

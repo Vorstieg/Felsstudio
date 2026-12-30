@@ -188,7 +188,10 @@ it('loads an existing entry when importing without a source draft', async () => 
 	const actions = await reviewActions(saved);
 	expect(actions).toEqual(
 		expect.arrayContaining([
-			expect.objectContaining({ action: 'write', path: 'austria/wall/sector-a/sector-a-topo.json' }),
+			expect.objectContaining({
+				action: 'write',
+				path: 'austria/wall/sector-a/sector-a-topo.json'
+			}),
 			expect.objectContaining({ action: 'write', path: 'austria/wall/sector-a/sector-a.glb' })
 		])
 	);

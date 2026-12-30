@@ -49,12 +49,11 @@ const EMPTY_GIZMO: ProjectedGizmo = {
 };
 
 const LAYER_ID = 'crag-3d-models';
-const ROTATION_X_UP = new THREE.Matrix4().makeRotationAxis(
-	new THREE.Vector3(1, 0, 0),
-	Math.PI / 2
-);
+const ROTATION_X_UP = new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(1, 0, 0), Math.PI / 2);
 
-function hasValidLngLat(coords: number[] | null | undefined): coords is [number, number, ...number[]] {
+function hasValidLngLat(
+	coords: number[] | null | undefined
+): coords is [number, number, ...number[]] {
 	return (
 		Array.isArray(coords) &&
 		coords.length >= 2 &&
@@ -131,7 +130,9 @@ export function useCrag3DModels({
 		return list.filter((node) => Boolean(node?.clientId));
 	}
 
-	function modelSourceForNode(node: FelsEntryWorkspace): { key: string; blob?: Blob; url?: string } | null {
+	function modelSourceForNode(
+		node: FelsEntryWorkspace
+	): { key: string; blob?: Blob; url?: string } | null {
 		if (!node.clientId) return null;
 		const ctx = draft.getNodeContext(node.clientId);
 		if (ctx?.glbBlob) {
@@ -241,8 +242,7 @@ export function useCrag3DModels({
 		lastCarveSignature = signature;
 
 		const src = map.getSource('terrainSource') as
-			| { tiles?: string[]; setTiles?: (tiles: string[]) => void }
-			| undefined;
+			{ tiles?: string[]; setTiles?: (tiles: string[]) => void } | undefined;
 		if (src?.tiles && typeof src.setTiles === 'function') {
 			src.setTiles([...src.tiles]);
 		}
@@ -268,7 +268,10 @@ export function useCrag3DModels({
 		};
 	}
 
-	async function loadModelForNode(node: FelsEntryWorkspace, source: { key: string; blob?: Blob; url?: string }) {
+	async function loadModelForNode(
+		node: FelsEntryWorkspace,
+		source: { key: string; blob?: Blob; url?: string }
+	) {
 		const nodeId = node.clientId!;
 		if (loadedModels.get(nodeId)?.key === source.key) return;
 		if (loadingKeys.get(nodeId) === source.key) return;
@@ -336,7 +339,11 @@ export function useCrag3DModels({
 		id: LAYER_ID,
 		type: 'custom',
 		renderingMode: '3d',
-		onAdd(this: ModelCustomLayer, map: MapLibreMap, gl: WebGLRenderingContext | WebGL2RenderingContext) {
+		onAdd(
+			this: ModelCustomLayer,
+			map: MapLibreMap,
+			gl: WebGLRenderingContext | WebGL2RenderingContext
+		) {
 			this.camera = new THREE.PerspectiveCamera();
 			this.scene = new THREE.Scene();
 

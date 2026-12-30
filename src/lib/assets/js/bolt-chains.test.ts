@@ -74,11 +74,9 @@ describe('suggestBoltChains', () => {
 		const left2 = point(4, -0.8);
 		const right1 = point(2, 1);
 		const right2 = point(4, 0.8);
-		const sharedAnchorChains = suggestBoltChains(
-			[left1, left2, right1, right2, anchor],
-			1,
-			{ sensitivity: 'balanced' }
-		);
+		const sharedAnchorChains = suggestBoltChains([left1, left2, right1, right2, anchor], 1, {
+			sensitivity: 'balanced'
+		});
 		expect(sharedAnchorChains).toContainEqual([left1, left2, anchor]);
 		expect(sharedAnchorChains).toContainEqual([right1, right2, anchor]);
 		expect(sharedAnchorChains).toHaveLength(2);
@@ -90,11 +88,9 @@ describe('suggestBoltChains', () => {
 		const topR = point(4, 1);
 		const anchorL = point(6, -1, 'anchor');
 		const anchorR = point(6, 1, 'anchor');
-		const ySplitChains = suggestBoltChains(
-			[base, mid, topL, topR, anchorL, anchorR],
-			1,
-			{ sensitivity: 'balanced' }
-		);
+		const ySplitChains = suggestBoltChains([base, mid, topL, topR, anchorL, anchorR], 1, {
+			sensitivity: 'balanced'
+		});
 		expect(ySplitChains).toContainEqual([base, mid, topL, anchorL]);
 		expect(ySplitChains).toContainEqual([base, mid, topR, anchorR]);
 		expect(ySplitChains).toHaveLength(2);

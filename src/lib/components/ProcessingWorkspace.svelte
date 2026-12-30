@@ -471,7 +471,7 @@
 			} else if (entry.isDirectory) {
 				const reader = (entry as FileSystemDirectoryEntry).createReader();
 				const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
-				while (true) {
+				for (;;) {
 					const batch = await new Promise<FileSystemEntry[]>((resolve, reject) =>
 						reader.readEntries(resolve, reject)
 					);

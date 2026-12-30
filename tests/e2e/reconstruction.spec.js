@@ -604,8 +604,8 @@ test('run cards show started time, finished time, and computed runtime', async (
 			status: 'processing',
 			stage: 'reconstructing',
 			progress: 40,
-			createdAt: new Date(Date.now() - 125_000).toISOString(),
-			startedAt: new Date(Date.now() - 125_000).toISOString()
+			createdAt: new Date(Date.now() - 125000).toISOString(),
+			startedAt: new Date(Date.now() - 125000).toISOString()
 		}
 	];
 	await page.getByRole('link', { name: 'Processing', exact: true }).click();

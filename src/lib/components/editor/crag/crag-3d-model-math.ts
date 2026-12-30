@@ -69,7 +69,14 @@ export function metersToLngLatDelta(
 	return [dLng, dLat];
 }
 
-function projectPoint(matrix: THREE.Matrix4, x: number, y: number, z: number, width: number, height: number) {
+function projectPoint(
+	matrix: THREE.Matrix4,
+	x: number,
+	y: number,
+	z: number,
+	width: number,
+	height: number
+) {
 	const v = new THREE.Vector4(x, y, z, 1).applyMatrix4(matrix);
 	if (v.w <= 1e-6) return null;
 	const ndcX = v.x / v.w;

@@ -17,8 +17,8 @@
 		gizmo: ProjectedGizmo;
 		coordinates: Point3 | null;
 		rotation: Point3;
-		onMove: (lng: number, lat: number, altitude?: number) => void;
-		onRotateYaw: (initialRotation: Point3, deltaRadians: number) => void;
+		onMove: (_lng: number, _lat: number, _altitude?: number) => void;
+		onRotateYaw: (_initialRotation: Point3, _deltaRadians: number) => void;
 	};
 
 	let { map, gizmo, coordinates, rotation, onMove, onRotateYaw }: Props = $props();

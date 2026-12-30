@@ -90,10 +90,7 @@ describe('dem-carve', () => {
 		// First 3 vertices form a small 2x2 triangle at y = 0; 4th vertex is an orphaned far-away point at (-500, -100, -500)
 		geo.setAttribute(
 			'position',
-			new THREE.Float32BufferAttribute(
-				[0, 0, 0, 2, 0, 0, 0, 0, 2, -500, -100, -500],
-				3
-			)
+			new THREE.Float32BufferAttribute([0, 0, 0, 2, 0, 0, 0, 0, 2, -500, -100, -500], 3)
 		);
 		geo.setIndex([0, 1, 2]);
 		const mesh = new THREE.Mesh(geo);
@@ -103,7 +100,10 @@ describe('dem-carve', () => {
 		expect(box.min.y).toBe(0);
 		expect(box.max.x).toBe(2);
 
-		const grid = buildTerrainCarveGridFromObject(mesh, { featherMeters: 2, carveMarginMeters: 0.2 });
+		const grid = buildTerrainCarveGridFromObject(mesh, {
+			featherMeters: 2,
+			carveMarginMeters: 0.2
+		});
 		expect(grid).not.toBeNull();
 		expect(grid!.minX).toBeCloseTo(-2, 4);
 		expect(grid!.maxX).toBeCloseTo(4, 4);

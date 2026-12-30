@@ -280,7 +280,12 @@ export function isClusterPlaced(
 		const dx = Number(pos[0]) - cluster.anchor[0];
 		const dy = Number(pos[1]) - cluster.anchor[1];
 		const dz = Number(pos[2]) - cluster.anchor[2];
-		return Number.isFinite(dx) && Number.isFinite(dy) && Number.isFinite(dz) && Math.hypot(dx, dy, dz) < tolerance;
+		return (
+			Number.isFinite(dx) &&
+			Number.isFinite(dy) &&
+			Number.isFinite(dz) &&
+			Math.hypot(dx, dy, dz) < tolerance
+		);
 	});
 }
 

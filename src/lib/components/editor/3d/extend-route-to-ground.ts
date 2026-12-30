@@ -18,7 +18,8 @@ function estimateOutwardDirectionLocal(
 	dir.addScaledVector(downLocal, -dir.dot(downLocal));
 	if (dir.lengthSq() < 1e-6) {
 		// Fallback perpendicular to downLocal
-		const fallback = Math.abs(downLocal.z) < 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0);
+		const fallback =
+			Math.abs(downLocal.z) < 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0);
 		dir.copy(fallback).addScaledVector(downLocal, -fallback.dot(downLocal));
 	}
 	return dir.normalize();
@@ -129,8 +130,5 @@ export function extendChainToGround(
 	// Ensure the ground point isn't practically identical to the first bolt
 	if (groundStart.distanceTo(p0Local) < 0.25) return basePoints;
 
-	return [
-		...groundSegment.map((pt): Point3 => [pt.x, pt.y, pt.z]),
-		...basePoints
-	];
+	return [...groundSegment.map((pt): Point3 => [pt.x, pt.y, pt.z]), ...basePoints];
 }

@@ -1,7 +1,12 @@
 import { Vector3 } from 'three';
 import type { FixPoint, FelsTopoDocument, Route, TextLabel } from '@vorstieg/fels-types/types';
 import type { OutlineDraft } from '$lib/assets/js/outline-geometry.ts';
-import type { ClusterOverride, ClusteringHit, DetectionRay, TopoCluster } from './clustering-types.ts';
+import type {
+	ClusterOverride,
+	ClusteringHit,
+	DetectionRay,
+	TopoCluster
+} from './clustering-types.ts';
 import type { TopoDrawingTarget } from './topo-drawing-target.ts';
 
 export type CustomTopoIcon = {

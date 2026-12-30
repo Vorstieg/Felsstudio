@@ -184,7 +184,11 @@ export function buildTerrainCarveGridFromObject(
 		index: THREE.BufferAttribute | null;
 		mat: THREE.Matrix4;
 	}> = [];
-	const expandVertex = (pos: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, idx: number, mat: THREE.Matrix4) => {
+	const expandVertex = (
+		pos: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
+		idx: number,
+		mat: THREE.Matrix4
+	) => {
 		v.fromBufferAttribute(pos, idx).applyMatrix4(mat);
 		if (!Number.isFinite(v.x) || !Number.isFinite(v.y) || !Number.isFinite(v.z)) return;
 		if (v.x < minX) minX = v.x;
@@ -372,7 +376,10 @@ export function buildTerrainCarveGridFromObject(
 		const base = i * 3;
 		const isInterior = !exterior[i];
 		const d = distField[i];
-		if ((!isInterior && (!Number.isFinite(d) || d > featherCells)) || !Number.isFinite(resolvedY[i])) {
+		if (
+			(!isInterior && (!Number.isFinite(d) || d > featherCells)) ||
+			!Number.isFinite(resolvedY[i])
+		) {
 			bytes[base] = 0;
 			bytes[base + 1] = 128; // neutral / untouched
 			bytes[base + 2] = 0;
@@ -383,9 +390,7 @@ export function buildTerrainCarveGridFromObject(
 		bytes[base] = Math.round(hNorm * 255);
 		// Interior (occupied + interior scan holes): modeByte = 0 (conform: carves protruding terrain & lifts gaps).
 		// Exterior apron: modeByte > 128 (raise-only: lifts terrain up to meet the rock skirt without carving a moat).
-		bytes[base + 1] = isInterior
-			? 0
-			: Math.max(128, Math.min(255, 128 + Math.round(127 * weight)));
+		bytes[base + 1] = isInterior ? 0 : Math.max(128, Math.min(255, 128 + Math.round(127 * weight)));
 		bytes[base + 2] = Math.round(weight * 255);
 	}
 
@@ -556,9 +561,7 @@ async function decodeBufferToImageData(buffer: ArrayBuffer): Promise<ImageData |
 						})
 					: null;
 		const ctx = canvas?.getContext('2d', { willReadFrequently: true }) as
-			| CanvasRenderingContext2D
-			| OffscreenCanvasRenderingContext2D
-			| null;
+			CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
 		if (!ctx) return null;
 		ctx.drawImage(bitmap, 0, 0);
 		return ctx.getImageData(0, 0, bitmap.width, bitmap.height);
