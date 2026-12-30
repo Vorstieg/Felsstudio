@@ -1,3 +1,5 @@
+import { downloadModel } from '$lib/state/model-loads';
+import { downloadBlob } from './download';
 import { authState } from './auth.svelte';
 
 const API = (
@@ -151,13 +153,22 @@ export const cancelProcessing = (id: string) =>
 export const deleteProcessing = async (id: string) => {
 	await request(idPath('processing', id), { method: 'DELETE' });
 };
-export const getProcessingResults = (id: string) =>
-	json<ResultManifest>(`${idPath('processing', id)}/results`);
+export const getProcessingResults = (id: string, signal?: AbortSignal) =>
+	json<ResultManifest>(`${idPath('processing', id)}/results`, signal ? { signal } : {});
 // Construct URLs from manifest paths so credentials never follow an arbitrary manifest URL.
-export const downloadResultFile = async (id: string, path: string) =>
-	(
-		await request(`${idPath('processing', id)}/results/files?path=${encodeURIComponent(path)}`)
-	).blob();
+export function downloadResultFile(
+	id: string,
+	path: string,
+	signal?: AbortSignal,
+	onProgress?: () => void
+) {
+	const getResponse = () =>
+		request(
+			`${idPath('processing', id)}/results/files?path=${encodeURIComponent(path)}`,
+			signal ? { signal } : {}
+		);
+	return /\.glb$/i.test(path) ? downloadModel(getResponse, onProgress) : downloadBlob(getResponse);
+}
 
 export type PhotoResult = {
 	width: number;

@@ -38,7 +38,8 @@ export function createProcessingAssetLoader(
 	const queue: Task[] = [];
 	let active = 0;
 	let background = 0;
-	let stopped = false;
+	let paused = false;
+	const controller = new AbortController();
 	for (const [nodeId, result] of Object.entries(draft.processingImports || {})) {
 		for (const path of new Set([...Object.keys(result.files), ...(result.pendingFiles || [])])) {
 			const source = processingCropSource(result.processingId, path);
@@ -54,7 +55,7 @@ export function createProcessingAssetLoader(
 		}
 	}
 	function pump() {
-		while (!stopped && active < 4) {
+		while (!paused && !controller.signal.aborted && active < 4) {
 			let index = queue.findIndex((task) => task.priority);
 			if (index < 0) {
 				if (background >= 2) return;
@@ -65,9 +66,13 @@ export function createProcessingAssetLoader(
 			const lowPriority = !task.priority;
 			active++;
 			if (lowPriority) background++;
-			void downloadResultFile(task.id, task.path)
+			void downloadResultFile(task.id, task.path, controller.signal)
 				.then(
 					(blob) => {
+						if (controller.signal.aborted) {
+							task.reject!(controller.signal.reason);
+							return;
+						}
 						task.blob = blob;
 						for (const nodeId of task.nodes) onCached?.(nodeId, { [task.path]: blob });
 						task.resolve!(blob);
@@ -85,6 +90,7 @@ export function createProcessingAssetLoader(
 		}
 	}
 	function load(source: string, priority = true): Promise<Blob> {
+		if (controller.signal.aborted) return Promise.reject(controller.signal.reason);
 		let task = tasks.get(source);
 		if (!task) {
 			const parsed = parseProcessingCropSource(source);
@@ -109,7 +115,6 @@ export function createProcessingAssetLoader(
 				}
 			);
 		}
-		if (stopped) return Promise.reject(new Error('Image loading stopped'));
 		if (priority) task.priority = true;
 		if (!task.promise) {
 			task.promise = new Promise((resolve, reject) => {
@@ -123,8 +128,10 @@ export function createProcessingAssetLoader(
 	}
 	return {
 		load,
-		start() {
-			for (const source of tasks.keys()) void load(source, false).catch(() => {});
+		start(include: (path: string) => boolean = () => true) {
+			// Cached blobs stay in IndexedDB until requested by the inspector.
+			for (const [source, task] of tasks)
+				if (!task.blob && include(task.path)) void load(source, false).catch(() => {});
 		},
 		async complete() {
 			await Promise.all([...tasks.keys()].map((source) => load(source, false)));
@@ -135,9 +142,13 @@ export function createProcessingAssetLoader(
 					result.pendingFiles = result.pendingFiles?.filter((path) => path !== task.path);
 				}
 		},
+		setPaused(value: boolean) {
+			paused = value;
+			if (!paused) pump();
+		},
 		stop() {
-			stopped = true;
-			for (const task of queue.splice(0)) task.reject!(new Error('Image loading stopped'));
+			controller.abort();
+			for (const task of queue.splice(0)) task.reject!(controller.signal.reason);
 		}
 	};
 }

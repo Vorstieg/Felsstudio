@@ -60,7 +60,9 @@ beforeEach(() => {
 	);
 });
 it('imports reconstruction-only runs with durable model, cameras, telemetry and provenance', async () => {
-	const result = await importProcessingResult('run');
+	const stages = [];
+	const result = await importProcessingResult('run', null, (stage) => stages.push(stage));
+	expect(stages).toEqual(['manifest', 'files', 'entry', 'prepare', 'save']);
 	const draft = await draftsState.get(result.id);
 	expect(draft.contexts[result.nodeId].glbBlob).toBeInstanceOf(Blob);
 	expect(draft.contexts[result.nodeId].clustering.cameraPositions.photo).toEqual([1, 2, 3]);

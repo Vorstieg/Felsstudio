@@ -4,7 +4,7 @@ import maplibregl, {
 	type Map as MapLibreMap
 } from 'maplibre-gl';
 import * as THREE from 'three';
-import { createGltfLoader } from '$lib/assets/js/gltf-loader.ts';
+import { loadGltf } from '$lib/assets/js/gltf-loader.ts';
 import {
 	buildTerrainCarveGridFromObject,
 	computeReferencedBoundingBox,
@@ -185,7 +185,8 @@ export function useCrag3DModels({
 		const map = getMap();
 		if (disposed || !map) return;
 
-		const nodes = visibleNodes();
+		// Flat styles have no DEM to carve. Still unregister targets on style changes.
+		const nodes = map.getSource('terrainSource') ? visibleNodes() : [];
 		const activeCarveIds = new Set<string>();
 		const parts: string[] = [];
 
@@ -278,11 +279,10 @@ export function useCrag3DModels({
 		loadingKeys.set(nodeId, source.key);
 		loadingCount += 1;
 
-		const loader = createGltfLoader();
-		let objectUrl: string | null = null;
 		try {
-			const url = source.blob ? (objectUrl = URL.createObjectURL(source.blob)) : source.url!;
-			const gltf = await loader.loadAsync(url);
+			const file = source.blob ?? (await draft.modelFile(source.url!));
+			if (disposed || loadingKeys.get(nodeId) !== source.key) return;
+			const gltf = await loadGltf(file);
 			if (disposed || loadingKeys.get(nodeId) !== source.key) return;
 
 			gltf.scene.traverse((child) => {
@@ -310,9 +310,9 @@ export function useCrag3DModels({
 			scheduleDemCarveRefresh(true);
 			getMap()?.triggerRepaint();
 		} catch (error) {
-			console.error('Failed to load 3D model for map layer', error);
+			if (!disposed && loadingKeys.get(nodeId) === source.key)
+				console.error('Failed to load 3D model for map layer', source.key, error);
 		} finally {
-			if (objectUrl) URL.revokeObjectURL(objectUrl);
 			if (loadingKeys.get(nodeId) === source.key) loadingKeys.delete(nodeId);
 			loadingCount = Math.max(0, loadingCount - 1);
 		}

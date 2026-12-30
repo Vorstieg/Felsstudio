@@ -1,4 +1,16 @@
 {
+	"modelLoad": {
+		"download": "3D-Modell wird heruntergeladen…",
+		"prepare": "3D-Modell wird geladen…",
+		"retry": "Download wird erneut versucht…",
+		"timeout": "Seit 60 Sekunden kein Fortschritt. Bitte erneut versuchen.",
+		"cancel": "Import abbrechen",
+		"manifest": "Ergebnisse werden geprüft…",
+		"files": "Dateien werden heruntergeladen…",
+		"entry": "Eintrag wird geladen…",
+		"save": "Entwurf wird gespeichert…",
+		"open": "Editor wird geöffnet…"
+	},
 	"trace": {
 		"required": "Lade zuerst ein Hintergrundfoto hoch.",
 		"line": "Kante folgen",

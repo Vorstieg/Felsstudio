@@ -66,3 +66,45 @@ it('allows a failed background download to retry when selected', async () => {
 		'retry'
 	);
 });
+
+it('leaves cached model and crop bytes untouched until requested', async () => {
+	const saved = draft(0);
+	const model = new Blob(['model']);
+	const crop = new Blob(['image']);
+	const modelRead = vi.spyOn(model, 'arrayBuffer');
+	const cropRead = vi.spyOn(crop, 'arrayBuffer');
+	saved.processingImports!.node.files = { 'model.glb': model, 'crop.jpg': crop };
+	const loader = createProcessingAssetLoader(saved);
+	loader.start();
+	expect(modelRead).not.toHaveBeenCalled();
+	expect(cropRead).not.toHaveBeenCalled();
+	await loader.load(processingCropSource('run', 'crop.jpg'));
+	expect(cropRead).toHaveBeenCalledOnce();
+	expect(api.downloadResultFile).not.toHaveBeenCalled();
+});
+
+it('aborts active downloads and ignores late results when leaving the editor', async () => {
+	const cache = vi.fn();
+	api.downloadResultFile.mockResolvedValue(new Blob(['image']));
+	const loader = createProcessingAssetLoader(draft(5), cache);
+	loader.start();
+	const pending = loader.load(processingCropSource('run', 'crops/0.jpg'));
+	loader.stop();
+	await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+	expect(api.downloadResultFile).toHaveBeenCalledTimes(2);
+	for (const call of api.downloadResultFile.mock.calls) expect(call[2].aborted).toBe(true);
+	expect(cache).not.toHaveBeenCalled();
+});
+
+it('pauses queued downloads during navigation and can resume after a failed switch', async () => {
+	api.downloadResultFile.mockResolvedValue(new Blob(['image']));
+	const loader = createProcessingAssetLoader(draft(5));
+	loader.start();
+	loader.setPaused(true);
+	await loader.load(processingCropSource('run', 'crops/0.jpg'));
+	await loader.load(processingCropSource('run', 'crops/1.jpg'));
+	expect(api.downloadResultFile).toHaveBeenCalledTimes(2);
+	loader.setPaused(false);
+	await loader.complete();
+	expect(api.downloadResultFile).toHaveBeenCalledTimes(5);
+});

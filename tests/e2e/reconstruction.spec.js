@@ -154,6 +154,37 @@ test('existing captures survive reload and can feed several engines', async ({ p
 	await expect(page.getByText('Detecting bolts · 75% · 12 / 30')).toBeVisible();
 });
 
+test('a stalled import can be cancelled or retried after an idle timeout', async ({ page }) => {
+	const state = await setup(page);
+	state.runs = [
+		{
+			id: 'run',
+			captureId: 'capture',
+			entryPath: 'austria/wall',
+			name: 'Wall',
+			engine: 'meshroom',
+			status: 'completed',
+			phase: 'reconstruction',
+			stage: 'completed',
+			progress: 100
+		}
+	];
+	await page.route('**/api/processing/run/results', () => {});
+	await page.getByRole('link', { name: 'Processing', exact: true }).click();
+	const start = page.getByRole('button', { name: 'Import into Studio', exact: true });
+	await expect(start).toBeEnabled();
+	await page.clock.install();
+	await start.click();
+	await page.getByRole('button', { name: 'Cancel import' }).click();
+	await expect(start).toBeEnabled();
+	await expect(page.getByRole('alert')).toHaveCount(0);
+	await start.click();
+	await expect(page.getByRole('button', { name: 'Checking results…' })).toBeDisabled();
+	await page.clock.fastForward(61000);
+	await expect(page.getByRole('alert')).toContainText('Checking results… No progress');
+	await expect(start).toBeEnabled();
+});
+
 test('completed results import into a durable draft with private assets', async ({ page }) => {
 	const state = await setup(page);
 	state.runs = [
@@ -169,6 +200,25 @@ test('completed results import into a durable draft with private assets', async 
 			progress: 100
 		}
 	];
+	let releaseEntry;
+	const entryReady = new Promise((resolve) => {
+		releaseEntry = resolve;
+	});
+	await page.route('**/api/fs/austria/wall/wall.json', async (route) => {
+		await entryReady;
+		return route.fulfill({
+			json: {
+				type: 'Feature',
+				properties: { id: 'wall', name: 'Wall', type: 'sector' },
+				geometry: { type: 'Point', coordinates: [16, 48] }
+			}
+		});
+	});
+	await page.route('**/api/fs/austria/wall', (route) => route.fulfill({ json: [] }));
+	let releaseModel;
+	const modelReady = new Promise((resolve) => {
+		releaseModel = resolve;
+	});
 	await page.route('**/api/processing/run/results**', async (route) => {
 		const url = new URL(route.request().url());
 		if (!url.pathname.endsWith('/files'))
@@ -186,7 +236,8 @@ test('completed results import into a durable draft with private assets', async 
 			return route.fulfill({
 				json: { name: 'Wall', hits: [], cameras: { photo: [1, 2, 3] }, coordinateSystem: 'Y_UP' }
 			});
-		if (path === 'model.glb')
+		if (path === 'model.glb') {
+			await modelReady;
 			return route.fulfill({
 				body: JSON.stringify({
 					asset: { version: '2.0' },
@@ -195,11 +246,26 @@ test('completed results import into a durable draft with private assets', async 
 					nodes: []
 				})
 			});
+		}
 		return route.fulfill({ body: 'telemetry bytes' });
 	});
 	await page.getByRole('link', { name: 'Processing', exact: true }).click();
 	await page.getByRole('button', { name: 'Import into Studio', exact: true }).click();
+	const progress = page.getByTestId('model-progress');
+	try {
+		await expect(page.getByRole('button', { name: 'Downloading files…' })).toBeDisabled();
+		await expect(progress).toContainText('Downloading 3D model');
+		await expect(progress.getByRole('progressbar')).toBeVisible();
+	} finally {
+		releaseModel();
+	}
+	try {
+		await expect(page.getByRole('button', { name: 'Loading entry…' })).toBeDisabled();
+	} finally {
+		releaseEntry();
+	}
 	await expect(page).toHaveURL(/\/topos\/3d\/editor\?draft=/);
+	await expect(progress).toBeHidden();
 	const url = new URL(page.url());
 	const id = url.searchParams.get('draft');
 	expect(url.searchParams.has('node')).toBe(false);
@@ -224,11 +290,13 @@ test('completed results import into a durable draft with private assets', async 
 		async ({ id, node }) => {
 			const { draftsState } = await import('/src/lib/state/drafts.svelte.ts');
 			const draft = await draftsState.get(id);
+			const { draftNode } = await import('/src/lib/state/shared-draft.ts');
+			const entry = draftNode(draft);
 			return {
 				model: await draft.contexts[node].glbBlob.text(),
 				camera: draft.contexts[node].clustering.cameraPositions.photo,
 				telemetry: await draft.processingImports[node].files['telemetry/flight.srt'].text(),
-				entryPath: `${draft.workspace.path}/${draft.workspace.entry.properties.id}`
+				entryPath: `${entry.path}/${entry.entry.properties.id}`
 			};
 		},
 		{ id, node }
@@ -441,7 +509,9 @@ test('switching tabs keeps the workspace mounted and preserves unfinished setup'
 	await expect(page.getByRole('button', { name: 'Upload files', exact: true })).toBeEnabled();
 });
 
-test('opens the model while 200 bolt images are still blocked', async ({ page }) => {
+test('reuses the imported model across editors without prefetching 200 bolt images', async ({
+	page
+}) => {
 	const state = await setup(page);
 	state.runs = [
 		{
@@ -457,9 +527,13 @@ test('opens the model while 200 bolt images are still blocked', async ({ page })
 	];
 	const paths = Array.from({ length: 200 }, (_, i) => `crops/${i}.jpg`);
 	let requests = 0;
-	let release;
-	const gate = new Promise((resolve) => {
-		release = resolve;
+	await page.evaluate(() => {
+		window.modelReads = 0;
+		const read = Blob.prototype.arrayBuffer;
+		Blob.prototype.arrayBuffer = function () {
+			if (this.type === 'model/gltf-binary') window.modelReads++;
+			return read.call(this);
+		};
 	});
 	await page.route('**/api/processing/fast/results**', async (route) => {
 		const url = new URL(route.request().url());
@@ -476,7 +550,13 @@ test('opens the model while 200 bolt images are still blocked', async ({ page })
 		const path = url.searchParams.get('path');
 		if (path === 'model.glb')
 			return route.fulfill({
-				json: { asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [] }], nodes: [] }
+				contentType: 'model/gltf-binary',
+				body: JSON.stringify({
+					asset: { version: '2.0' },
+					scene: 0,
+					scenes: [{ nodes: [] }],
+					nodes: []
+				})
 			});
 		if (path === 'project.json')
 			return route.fulfill({
@@ -497,26 +577,42 @@ test('opens the model while 200 bolt images are still blocked', async ({ page })
 				}
 			});
 		requests++;
-		await gate;
-		await route.fulfill({ body: 'crop', contentType: 'image/jpeg' });
+		return route.fulfill({ body: 'crop', contentType: 'image/jpeg' });
 	});
-	try {
-		await page.getByRole('link', { name: 'Processing', exact: true }).click();
-		await page.getByRole('button', { name: 'Import into Studio', exact: true }).click();
-		await expect(page).toHaveURL(/\/topos\/3d\/editor\?draft=/);
-		await expect(
-			page.getByRole('button', { name: 'More editor actions', exact: true })
-		).toBeVisible();
-		await expect.poll(() => requests).toBe(2);
-		const url = new URL(page.url());
-		const saved = await page.evaluate(async (id) => {
-			const { draftsState } = await import('/src/lib/state/drafts.svelte.ts');
-			return draftsState.get(id);
-		}, url.searchParams.get('draft'));
-		expect(saved.processingImports[saved.activeNodeId].pendingFiles).toHaveLength(200);
-	} finally {
-		release();
+	await page.getByRole('link', { name: 'Processing', exact: true }).click();
+	await page.getByRole('button', { name: 'Import into Studio', exact: true }).click();
+	await expect(page).toHaveURL(/\/topos\/3d\/editor\?draft=/);
+	const url = new URL(page.url());
+	const nav = page.getByRole('navigation', { name: 'Draft editors' });
+	await expect(nav.getByRole('button', { name: '3D Topo' })).toBeDisabled();
+	await page.evaluate(() => {
+		window.draftReads = 0;
+		const get = IDBObjectStore.prototype.get;
+		IDBObjectStore.prototype.get = function (...args) {
+			if (this.name === 'drafts') window.draftReads++;
+			return get.apply(this, args);
+		};
+	});
+	for (const name of ['Map Editor', 'Topo', '3D Topo']) {
+		const tab = nav.getByRole('button', { name, exact: true });
+		await tab.click();
+		await expect(tab).toHaveAttribute('aria-pressed', 'true', { timeout: 15000 });
+		await page.evaluate(
+			() =>
+				new Promise((resolve) =>
+					requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+				)
+		);
 	}
+	await expect(page).toHaveURL(url.href);
+	expect(requests).toBe(0);
+	expect(await page.evaluate(() => [window.modelReads, window.draftReads])).toEqual([1, 0]);
+	const pending = await page.evaluate(async (id) => {
+		const { draftsState } = await import('/src/lib/state/drafts.svelte.ts');
+		const saved = await draftsState.get(id);
+		return saved.processingImports[saved.activeNodeId].pendingFiles.length;
+	}, url.searchParams.get('draft'));
+	expect(pending).toBe(200);
 });
 
 test('changing the entry route refreshes scope while the global library stays available', async ({

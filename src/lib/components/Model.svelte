@@ -76,7 +76,7 @@
 <script lang="ts">
 	import { T, useThrelte } from '@threlte/core';
 	import { interactivity, Text } from '@threlte/extras';
-	import { createGltfLoader } from '$lib/assets/js/gltf-loader.ts';
+	import { loadGltf } from '$lib/assets/js/gltf-loader.ts';
 
 	interactivity();
 
@@ -127,25 +127,20 @@
 
 		// Cache miss: Load the model fresh using GLTFLoader.
 		// The browser's HTTP cache will still prevent re-downloading if available.
-		const loader = createGltfLoader();
-		loader.load(
-			modelUrl,
-			(gltf) => {
-				const s = gltf.scene;
-				applyMaterialFixes(s); // Apply standardized material modifications
-
-				// Store the processed scene in cache for this renderer
-				cache.set(modelUrl, s);
-
-				scene = s; // Make the scene available for rendering
-				onload?.(); // Notify parent that the model has finished loading
-			},
-			undefined, // onProgress callback (not used here, but can be added if needed)
-			(err) => {
-				console.error('Error loading model:', err);
-				error = err instanceof Error ? err : new Error(String(err));
-			}
-		);
+		const url = modelUrl;
+		let disposed = false;
+		void loadGltf(url).then((gltf) => {
+			if (disposed) return;
+			applyMaterialFixes(gltf.scene);
+			cache.set(url, gltf.scene);
+			scene = gltf.scene;
+			onload?.();
+		}).catch((err) => {
+			if (disposed) return;
+			console.error('Error loading model:', err);
+			error = err instanceof Error ? err : new Error(String(err));
+		});
+		return () => { disposed = true; };
 	});
 </script>
 

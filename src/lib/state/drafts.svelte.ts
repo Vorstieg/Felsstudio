@@ -30,11 +30,12 @@ export const draftsState = $state({
 		await pending;
 		return draftStore.get(id);
 	},
-	save(draft: SharedDraft): Promise<void> {
+	save(draft: SharedDraft, signal?: AbortSignal, { mergeCachedFiles = true } = {}): Promise<void> {
 		const snapshot = structuredClone($state.snapshot(draft));
 		return serial(async () => {
 			// Background downloads merge into the latest record, independently of editor snapshots.
-			const stored = await draftStore.get(snapshot.id);
+			const stored =
+				mergeCachedFiles && snapshot.processingImports ? await draftStore.get(snapshot.id) : null;
 			for (const [nodeId, result] of Object.entries(snapshot.processingImports || {})) {
 				const cached = stored?.processingImports?.[nodeId];
 				if (cached?.processingId === result.processingId) {
@@ -43,7 +44,9 @@ export const draftsState = $state({
 				}
 			}
 			snapshot.updated = new Date().toISOString();
-			await draftStore.set(await encodeDraft(snapshot));
+			const encoded = await encodeDraft(snapshot);
+			signal?.throwIfAborted();
+			await draftStore.set(encoded, signal);
 			this.drafts = [metadata(snapshot), ...this.drafts.filter((item) => item.id !== snapshot.id)];
 		});
 	},

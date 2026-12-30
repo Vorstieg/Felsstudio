@@ -300,6 +300,14 @@ function ensureFlightPathDeckOverlay(map: MapLibreMap): MapboxOverlay {
 }
 
 function syncFlightPathDeckOverlay(map: MapLibreMap, waypoints: ElevatedWaypoint[]): void {
+	if (!waypoints.length) {
+		const overlay = flightPathDeckOverlays.get(map);
+		if (overlay) {
+			map.removeControl(overlay);
+			flightPathDeckOverlays.delete(map);
+		}
+		return;
+	}
 	const overlay = ensureFlightPathDeckOverlay(map);
 	const legs: DeckLeg[] = waypoints.slice(0, -1).map((start, index) => {
 		const end = waypoints[index + 1];
@@ -328,7 +336,7 @@ function syncFlightPathDeckOverlay(map: MapLibreMap, waypoints: ElevatedWaypoint
 				widthUnits: 'pixels',
 				capRounded: true,
 				jointRounded: true,
-				pickable: true
+				pickable: false
 			}),
 			new PathLayer({
 				id: 'flight-path-elevated-guides',
@@ -352,7 +360,7 @@ function syncFlightPathDeckOverlay(map: MapLibreMap, waypoints: ElevatedWaypoint
 				getLineWidth: 2,
 				lineWidthUnits: 'pixels',
 				billboard: true,
-				pickable: true
+				pickable: false
 			})
 		]
 	});
@@ -521,11 +529,16 @@ export function ensureCragEditorLayers(map: MapLibreMap): void {
 	const drawingPointRadius = getTouchTargetSize(5);
 
 	const maptilerSourceUrl = maptilerTilesUrl();
-	if (maptilerSourceUrl && !map.getSource('maptiler_planet'))
+	if (maptilerSourceUrl && !map.getSource('maptiler_planet')) {
 		map.addSource('maptiler_planet', {
 			type: 'vector',
 			url: maptilerSourceUrl
 		});
+		// The satellite style only queries these tiles for snapping and POIs.
+		// Reuse native tiles above their maxzoom to avoid overscaling below the DEM zoom.
+		const source = map.getSource('maptiler_planet');
+		if (source && map.getTerrain()) source.reparseOverscaled = false;
+	}
 	if (map.getSource('maptiler_planet') && !map.getLayer(TRACK_SNAP_LAYER_ID))
 		map.addLayer({
 			id: TRACK_SNAP_LAYER_ID,
@@ -728,5 +741,4 @@ export function ensureCragEditorLayers(map: MapLibreMap): void {
 			paint: { 'text-color': '#fff' }
 		});
 	addFlightPathLayers(map);
-	ensureFlightPathDeckOverlay(map);
 }

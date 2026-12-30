@@ -8,6 +8,7 @@
 	import { init, addMessages, _, locale, getLocaleFromNavigator } from 'svelte-i18n';
 	import en from '$lib/i18n/locales/en.json';
 	import de from '$lib/i18n/locales/de.json';
+	import ModelProgress from '$lib/components/ui/ModelProgress.svelte';
 	import AuthPrompt from '$lib/components/ui/AuthPrompt.svelte';
 	import { initViewport } from '$lib/state/viewport.svelte.ts';
 	import { onMount } from 'svelte';
@@ -97,6 +98,7 @@
 		{@render children?.()}
 	</main>
 	<AuthPrompt />
+	<ModelProgress />
 	{#if showNavigationSpinner}
 		<div
 			class="fixed right-4 top-4 z-50 panel bg-white px-4 py-3 flex items-center gap-3 shadow-lg"

@@ -1,3 +1,4 @@
+import { EditorSession, takeEditorSession } from '$lib/state/editor-session.svelte';
 import { get } from 'svelte/store';
 import { _ } from 'svelte-i18n';
 import { createProcessingAssetLoader } from '$lib/assets/js/processing-assets';
@@ -7,7 +8,6 @@ import { base } from '$app/paths';
 import { draftsState } from '$lib/state/drafts.svelte';
 import {
 	createDraft,
-	createDraftResources,
 	draftNode,
 	workspaceNodes,
 	type EditorMode,
@@ -33,16 +33,17 @@ export type TrackReviewPreparation = {
 };
 
 export type DraftAdapter = {
-	load(draft: SharedDraft): void | Promise<void>;
+	load(draft: SharedDraft, session?: EditorSession): void | Promise<void>;
 	capture(draft: SharedDraft): void;
 	signature(): unknown;
+	dispose?(): void;
 };
 export function topoDraftAdapter(
 	editor: ReturnType<typeof createTopo2DEditorState>,
 	mode: '2d' | '3d'
 ): DraftAdapter {
 	return {
-		async load(draft) {
+		async load(draft, session) {
 			const node = draftNode(draft);
 			const context = draft.contexts[node.clientId!] || {};
 			const paths = draft.placed ? workspaceNodeDocumentPaths(node) : null;
@@ -60,9 +61,9 @@ export function topoDraftAdapter(
 			}
 			let model = context.glbBlob;
 			if (!model && mode === '3d' && node.modelPath) {
-				const response = await fetch(fileUrl(node.modelSourcePath || node.modelPath));
-				if (!response.ok) throw new Error(get(_)('editor.error_could_not_load_the_entry_model'));
-				model = await response.blob();
+				const url = fileUrl(node.modelSourcePath || node.modelPath);
+				if (!session) throw new Error(get(_)('editor.error_could_not_load_the_entry_model'));
+				model = await session.modelFile(url);
 			}
 			editor.loadSession({
 				...context,
@@ -92,6 +93,9 @@ export function topoDraftAdapter(
 			draft.name = context.name || node.entry?.properties.name || 'Unnamed draft';
 			const path = workspaceNodeDocumentPaths(node).topo;
 			if (!node.dirtyPaths.includes(path)) node.dirtyPaths.push(path);
+		},
+		dispose() {
+			if (editor.transient.modelUrl) URL.revokeObjectURL(editor.transient.modelUrl);
 		},
 		signature: () =>
 			JSON.stringify({
@@ -141,6 +145,7 @@ export function useDraftEditor({
 	adapter,
 	entryPath,
 	resume = mode !== 'crag',
+	loadProcessingAssets = false,
 	onReady,
 	beforeReview,
 	prepareTrackForReview
@@ -149,6 +154,7 @@ export function useDraftEditor({
 	adapter: DraftAdapter;
 	entryPath?: string | null;
 	resume?: boolean;
+	loadProcessingAssets?: boolean;
 	onReady?: () => void | Promise<void>;
 	beforeReview?: () => void;
 	prepareTrackForReview?: () => TrackReviewPreparation;
@@ -161,44 +167,28 @@ export function useDraftEditor({
 	let reviewing = $state(false);
 	let bypass = false;
 	let timeout: ReturnType<typeof setTimeout> | undefined;
-	const resources = createDraftResources();
+	let session = $state.raw(new EditorSession());
 	let assetLoader: ReturnType<typeof createProcessingAssetLoader> | undefined;
 	let assetFrame: number | undefined;
-	let cacheTimer: ReturnType<typeof setTimeout> | undefined;
-	const pendingAssets = new Map<
-		string,
-		{
-			id: string;
-			nodeId: string;
-			processingId: string;
-			files: Record<string, Blob>;
-		}
-	>();
-	async function saveAssets() {
-		clearTimeout(cacheTimer);
-		cacheTimer = undefined;
-		const batches = [...pendingAssets.values()];
-		pendingAssets.clear();
-		await Promise.all(
-			batches.map((batch) =>
-				draftsState.cacheProcessingFiles(batch.id, batch.nodeId, batch.processingId, batch.files)
-			)
-		);
-	}
-
 	const fail = (cause: unknown) => {
 		error = cause instanceof Error ? cause.message : String(cause);
 	};
-	async function flush() {
+	function capture() {
 		clearTimeout(timeout);
 		if (!ready || !draft) throw new Error(get(_)('editor.error_draft_is_still_loading'));
 		adapter.capture(draft);
 		draft.lastEditor = mode;
-		await draftsState.save(draft);
+		return draft;
+	}
+	async function flush() {
+		await session.save(capture());
 		error = '';
 	}
 	const controller = {
 		mode,
+		modelFile(url: string) {
+			return session.modelFile(url);
+		},
 		loadProcessingCrop(source: string) {
 			return (
 				assetLoader?.load(source) ||
@@ -221,7 +211,7 @@ export function useDraftEditor({
 			return ready;
 		},
 		get error() {
-			return error;
+			return error || session.saveError;
 		},
 		get busy() {
 			return navigating || reviewing;
@@ -286,12 +276,12 @@ export function useDraftEditor({
 					await flush();
 				}
 				const { publishReview } = await import('$lib/assets/js/publish-review');
-				const saved = resources.restore((await draftsState.get(draft!.id))!);
+				const saved = session.resources.restore((await draftsState.get(draft!.id))!);
 				try {
 					return await publishReview(saved, () => draftsState.save(saved));
 				} finally {
 					draft = saved;
-					await adapter.load(draft);
+					await adapter.load(draft, session);
 					await draftsState.save(draft);
 				}
 			} finally {
@@ -331,46 +321,45 @@ export function useDraftEditor({
 				await draftsState.load();
 				id = draftsState.drafts.find((item) => item.lastEditor === mode)?.id || null;
 			}
-			const source = !id && entryPath ? await loadCragEditorEntry(entryPath) : null;
-			if (entryPath && !id && !source) throw new Error(get(_)('editor.error_entry_not_found'));
-			const stored = id ? await draftsState.get(id) : null;
-			if (id && !stored) throw new Error(get(_)('editor.error_draft_not_found'));
-			if (disposed) return;
-			draft = stored ? resources.restore(stored) : createDraft(mode, source);
+			const incoming = takeEditorSession(id);
+			if (incoming) {
+				session.release();
+				session = incoming.session;
+				draft = incoming.draft;
+			} else {
+				const source = !id && entryPath ? await loadCragEditorEntry(entryPath) : null;
+				if (entryPath && !id && !source) throw new Error(get(_)('editor.error_entry_not_found'));
+				const stored = id ? await draftsState.get(id) : null;
+				if (id && !stored) throw new Error(get(_)('editor.error_draft_not_found'));
+				if (disposed) return;
+				draft = stored ? session.resources.restore(stored) : createDraft(mode, source);
+			}
 
-			await adapter.load(draft);
+			await adapter.load(draft, session);
 			if (disposed) return;
-			assetLoader = createProcessingAssetLoader(draft, (nodeId, files) => {
-				const result = draft?.processingImports?.[nodeId];
-				if (!draft || !result) return;
-				Object.assign(result.files, files);
-				result.pendingFiles = result.pendingFiles?.filter((path) => !result.files[path]);
-				const key = `${draft.id}:${nodeId}`;
-				const batch = pendingAssets.get(key) || {
-					id: draft.id,
-					nodeId,
-					processingId: result.processingId,
-					files: {}
-				};
-				Object.assign(batch.files, files);
-				pendingAssets.set(key, batch);
-				if (!cacheTimer)
-					cacheTimer = setTimeout(() => {
-						cacheTimer = undefined;
-						void saveAssets().catch(fail);
-					}, 500);
-			});
+			// Only the 3D hit inspector needs the processing images.
+			if (loadProcessingAssets) {
+				assetLoader = createProcessingAssetLoader(draft, (nodeId, files) => {
+					const result = draft?.processingImports?.[nodeId];
+					if (!draft || !result) return;
+					Object.assign(result.files, files);
+					result.pendingFiles = result.pendingFiles?.filter((path) => !result.files[path]);
+					session.schedule(draft);
+				});
+			}
 			ready = true;
-			if (!stored) await flush();
+			if (!id) await flush();
 			url.searchParams.set('draft', draft.id);
 			url.searchParams.delete('node');
 			window.history.replaceState(window.history.state, '', url);
 			await onReady?.();
-			// Let the editor paint before occupying network slots with optional assets.
+			if (!assetLoader || disposed) return;
+			// Keep flight telemetry available offline. CropImage requests individual
+			// detection images only when selected or visible in the inspector.
 			assetFrame = requestAnimationFrame(() => {
 				if (disposed) return;
 				assetFrame = requestAnimationFrame(() => {
-					if (!disposed) assetLoader?.start();
+					if (!disposed) assetLoader?.start((path) => path.startsWith('telemetry/'));
 				});
 			});
 		})().catch(fail);
@@ -383,9 +372,9 @@ export function useDraftEditor({
 			disposed = true;
 			if (assetFrame !== undefined) cancelAnimationFrame(assetFrame);
 			assetLoader?.stop();
-			void saveAssets().catch(fail);
 			clearTimeout(timeout);
-			resources.release();
+			adapter.dispose?.();
+			session.release();
 			document.removeEventListener('visibilitychange', onHide);
 			window.removeEventListener('pagehide', onHide);
 		};
@@ -406,10 +395,31 @@ export function useDraftEditor({
 			return;
 		}
 		if (!ready || navigation.willUnload || !navigation.to) return;
+		const target = navigation.to.url;
+		const sameDraft = target.searchParams.get('draft') === draft?.id;
+		const editorRoute = [
+			'crags/editor',
+			'topos/2d/editor',
+			'topos/3d/editor',
+			'topos/3d/upload'
+		].some((route) => target.pathname === `${base}/${route}`);
+		if (sameDraft && editorRoute && !reviewing && !navigating) {
+			try {
+				const current = capture();
+				session.schedule(current);
+				const finish = session.offer(current);
+				void navigation.complete.then(finish, finish);
+			} catch (cause) {
+				navigation.cancel();
+				fail(cause);
+			}
+			return;
+		}
 		navigation.cancel();
 		if (reviewing) return;
 		if (navigating) return;
 		navigating = true;
+		assetLoader?.setPaused(true);
 		error = '';
 		void flush()
 			.then(() => {
@@ -424,6 +434,7 @@ export function useDraftEditor({
 			})
 			.finally(() => {
 				navigating = false;
+				assetLoader?.setPaused(false);
 			});
 	});
 	setContext(draftEditorKey, controller);

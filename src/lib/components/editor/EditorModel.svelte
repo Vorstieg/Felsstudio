@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { editableGeometry } from '$lib/assets/js/gltf-loader';
 	import { T, useThrelte } from '@threlte/core';
 	import { MeshLineGeometry, MeshLineMaterial, interactivity } from '@threlte/extras';
 	import * as THREE from 'three';
@@ -104,7 +105,7 @@
 	export const clearLassoSelection = () => {
 		gltfScene?.traverse((child) => {
 			if (child instanceof THREE.Mesh && child.geometry?.attributes.color) {
-				const colorAttr = child.geometry.attributes.color;
+				const colorAttr = editableGeometry(child).attributes.color;
 				for (let i = 0; i < colorAttr.count; i++) {
 					colorAttr.setXYZ(i, 1, 1, 1);
 				}
@@ -167,7 +168,7 @@
 		gltfScene.traverse((child) => {
 			if (child instanceof THREE.Mesh && child.geometry) {
 				// 1. Bake the mesh's existing world transform into its geometry
-				child.geometry.applyMatrix4(child.matrixWorld);
+				editableGeometry(child).applyMatrix4(child.matrixWorld);
 				// 2. Apply the new rotation/scale
 				child.geometry.applyMatrix4(bakeMatrix);
 
@@ -277,7 +278,7 @@
 
 		gltfScene.traverse((child) => {
 			if (child instanceof THREE.Mesh && child.geometry && selectedIndicesMap.has(child.uuid)) {
-				const geometry = child.geometry;
+				const geometry = editableGeometry(child);
 				const position = geometry.attributes.position;
 				const color = geometry.attributes.color;
 				const index = geometry.index;
@@ -486,7 +487,7 @@
 		if (islands.length <= 1) return;
 		islands.sort((a, b) => b.length - a.length);
 		allMeshes.forEach((mesh) => {
-			const geo = mesh.geometry;
+			const geo = editableGeometry(mesh);
 			if (!geo.attributes.color) {
 				geo.setAttribute(
 					'color',

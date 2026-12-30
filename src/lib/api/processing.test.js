@@ -281,3 +281,41 @@ it('submits photo bolt feedback as multipart FormData with image hash and CC0 li
 	expect(sentMeta.imageSha256).toMatch(/^[a-f0-9]{64}$/);
 	expect(form.get('image')).toBeTruthy();
 });
+
+it('restarts an interrupted result body after HTTP 200', async () => {
+	vi.useFakeTimers();
+	try {
+		fetch.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			blob: async () => {
+				throw new TypeError('Failed to fetch');
+			}
+		});
+		const download = downloadResultFile('run', 'model.glb');
+		await vi.runAllTimersAsync();
+		expect((await download).size).toBe(6);
+		expect(fetch).toHaveBeenCalledTimes(2);
+		expect(fetch.mock.calls[1]).toEqual(fetch.mock.calls[0]);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it('limits network retries and leaves HTTP failures alone', async () => {
+	vi.useFakeTimers();
+	try {
+		fetch.mockRejectedValue(new TypeError('Failed to fetch'));
+		const failed = expect(downloadResultFile('run', 'model.glb')).rejects.toThrow(
+			'Failed to fetch'
+		);
+		await vi.runAllTimersAsync();
+		await failed;
+		expect(fetch).toHaveBeenCalledTimes(3);
+		fetch.mockClear().mockResolvedValue({ ok: false, status: 404, json: async () => ({}) });
+		await expect(downloadResultFile('run', 'model.glb')).rejects.toMatchObject({ status: 404 });
+		expect(fetch).toHaveBeenCalledOnce();
+	} finally {
+		vi.useRealTimers();
+	}
+});

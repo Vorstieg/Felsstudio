@@ -24,23 +24,24 @@ function normalizePath(path: string): string {
 
 export async function listDir(
 	path: string,
-	{ recursive = false }: ApiListOptions = {}
+	{ recursive = false }: ApiListOptions = {},
+	signal?: AbortSignal
 ): Promise<ApiListEntry[]> {
 	const url = `${BASE_URL}/${normalizePath(path)}${recursive ? '?recursive=true' : ''}`;
-	const res = await fetch(url);
+	const res = signal ? await fetch(url, { signal }) : await fetch(url);
 	if (!res.ok) throw new Error(`Failed to list ${path}: ${res.status} ${res.statusText}`);
 	return res.json() as Promise<ApiListEntry[]>;
 }
 
-export async function readFile(path: string): Promise<Response> {
+export async function readFile(path: string, signal?: AbortSignal): Promise<Response> {
 	const url = `${BASE_URL}/${normalizePath(path)}`;
-	const res = await fetch(url, { cache: 'no-cache' });
+	const res = await fetch(url, { cache: 'no-cache', ...(signal ? { signal } : {}) });
 	if (!res.ok) throw new Error(`Failed to read ${path}: ${res.status} ${res.statusText}`);
 	return res;
 }
 
-export async function readJson<T = unknown>(path: string): Promise<T> {
-	const res = await readFile(path);
+export async function readJson<T = unknown>(path: string, signal?: AbortSignal): Promise<T> {
+	const res = await readFile(path, signal);
 	return res.json() as Promise<T>;
 }
 

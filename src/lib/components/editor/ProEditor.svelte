@@ -5,7 +5,7 @@
 	import type { Group } from 'three';
 	import type { OrbitControls as OrbitControlsInstance } from 'three/examples/jsm/controls/OrbitControls.js';
 	import { getInitialModelView, getModelMatrix } from '$lib/assets/js/model-view.ts';
-	import { createGltfLoader } from '$lib/assets/js/gltf-loader.ts';
+	import { loadGltf } from '$lib/assets/js/gltf-loader.ts';
 	import { onMount, untrack, type Snippet } from 'svelte';
 	import { _ } from 'svelte-i18n';
 	import { browser } from '$app/environment';
@@ -194,6 +194,7 @@
 
 	const draft = useDraftEditor({
 		mode: '3d',
+		loadProcessingAssets: true,
 		entryPath: initialEntryPath,
 		adapter: topoDraftAdapter(topoSession, '3d'),
 		onReady: () => {
@@ -207,11 +208,8 @@
 	});
 
 	async function loadGlbFromState(blob: Blob | null, url: string | null) {
-		const loader = createGltfLoader();
 		try {
-			const gltf = blob
-				? await loader.parseAsync(await blob.arrayBuffer(), '')
-				: await loader.loadAsync(url!);
+			const gltf = await loadGltf(blob ?? url!);
 
 			gltf.scene.traverse((child) => {
 				if (child instanceof Mesh && child.geometry) {

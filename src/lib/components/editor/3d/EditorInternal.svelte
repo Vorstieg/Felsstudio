@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { editableGeometry } from '$lib/assets/js/gltf-loader';
 	import { useTask, useThrelte } from '@threlte/core';
 	import { Float32BufferAttribute, Mesh, Vector3 } from 'three';
 	import type { Group } from 'three';
@@ -77,7 +78,7 @@
 
 		loadedGltfScene.traverse((child) => {
 			if (child instanceof Mesh && child.geometry) {
-				const geo = child.geometry;
+				const geo = editableGeometry(child);
 				const pos = geo.attributes.position;
 				if (!pos) return;
 				if (!geo.attributes.color) {

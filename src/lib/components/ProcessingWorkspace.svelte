@@ -7,7 +7,8 @@
 	import { fetchCragsFromManifest } from '$lib/assets/js/fetchCrags';
 	import { onMount, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { importProcessingResult } from '$lib/assets/js/import-processing-result';
+	import { EditorSession } from '$lib/state/editor-session.svelte';
+	import { importProcessingResult, type ImportStage } from '$lib/assets/js/import-processing-result';
 	import { page } from '$app/state';
 	import { base } from '$app/paths';
 	import { _ } from 'svelte-i18n';
@@ -151,6 +152,11 @@
 	let dragDepth = 0;
 
 	let busy = $state(false);
+	let importingId = $state<string | null>(null);
+	let importStage = $state<ImportStage>('manifest');
+	let importController = $state<AbortController | null>(null);
+	let importFailure = $state<{ id: string; message: string } | null>(null);
+	let savedEditorHref = $state('');
 	let error = $state('');
 	let pendingConfirm = $state<
 		{ kind: 'delete-capture' } | { kind: 'delete-run'; jobId: string } | null
@@ -587,8 +593,52 @@
 
 	async function importRun(id: string) {
 		await act(async () => {
-			const result = await importProcessingResult(id, page.url.searchParams.get('draft'));
-			await goto(`${base}/topos/3d/editor?draft=${encodeURIComponent(result.id)}`);
+			const controller = new AbortController();
+			const { signal } = controller;
+			const session = new EditorSession();
+			let finishHandoff: (() => void) | undefined;
+			importController = controller;
+			importingId = id;
+			importFailure = null;
+			savedEditorHref = '';
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			// Each GLB progress update renews the deadline, even on a slow connection.
+			function progress(stage: ImportStage) {
+				signal.throwIfAborted();
+				importStage = stage;
+				clearTimeout(timer);
+				timer = setTimeout(() => controller.abort(new DOMException('Import stalled', 'TimeoutError')), 60_000);
+			}
+			const stopped = new Promise<never>((_, reject) => {
+				signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+			});
+			try {
+				const result = await Promise.race([
+					importProcessingResult(
+						id,
+						page.url.searchParams.get('draft'),
+						progress,
+						signal,
+						session.resources
+					),
+					stopped
+				]);
+				savedEditorHref = `${base}/topos/3d/editor?draft=${encodeURIComponent(result.id)}`;
+				progress('open');
+				finishHandoff = session.offer(result.draft);
+				await Promise.race([goto(savedEditorHref), stopped]);
+			} catch (cause) {
+				if (signal.aborted && signal.reason.name === 'AbortError') return;
+				const reason = signal.aborted ? $_('modelLoad.timeout') : cause instanceof Error ? cause.message : String(cause);
+				importFailure = { id, message: `${$_(`modelLoad.${importStage}`)} ${reason}` };
+			} finally {
+				clearTimeout(timer);
+				controller.abort();
+				finishHandoff?.();
+				session.release();
+				importController = null;
+				importingId = null;
+			}
 		});
 	}
 
@@ -617,6 +667,7 @@
 		}
 		return () => {
 			disposed = true;
+			importController?.abort();
 			generation++;
 			clearTimeout(timer);
 		};
@@ -1330,11 +1381,22 @@
 										<button
 											class="reconstruction-primary"
 											disabled={busy}
+											aria-live="polite"
 											onclick={() => importRun(job.id)}
 										>
-											<i class="fa-solid fa-file-import mr-1.5" aria-hidden="true"></i>
-											{$_('processing.import')}
+											{#if importingId === job.id}
+												<i class="fa-solid fa-spinner fa-spin mr-1.5" aria-hidden="true"></i>
+												{$_(`modelLoad.${importStage}`)}
+											{:else}
+												<i class="fa-solid fa-file-import mr-1.5" aria-hidden="true"></i>
+												{$_('processing.import')}
+											{/if}
 										</button>
+										{#if importingId === job.id && importStage !== 'save' && importStage !== 'open'}
+											<button class="reconstruction-secondary" onclick={() => importController?.abort()}>
+												{$_('modelLoad.cancel')}
+											</button>
+										{/if}
 									{/if}
 									{#if ['queued', 'processing'].includes(job.status)}
 										<button
@@ -1358,6 +1420,14 @@
 										</button>
 									{/if}
 								</div>
+								{#if importFailure?.id === job.id}
+									<p role="alert" class="run-error">
+										{importFailure.message}
+										{#if savedEditorHref}
+											<a href={savedEditorHref} data-sveltekit-reload class="underline">{$_('processing.back_to_draft')}</a>
+										{/if}
+									</p>
+								{/if}
 							</article>
 						{/each}
 					</section>

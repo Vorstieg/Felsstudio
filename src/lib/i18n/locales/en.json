@@ -1,4 +1,16 @@
 {
+	"modelLoad": {
+		"download": "Downloading 3D model…",
+		"prepare": "Loading 3D model…",
+		"retry": "Retrying download…",
+		"timeout": "No progress for 60 seconds. Please try again.",
+		"cancel": "Cancel import",
+		"manifest": "Checking results…",
+		"files": "Downloading files…",
+		"entry": "Loading entry…",
+		"save": "Saving draft…",
+		"open": "Opening editor…"
+	},
 	"trace": {
 		"required": "Upload a background photo first.",
 		"line": "Trace edge",

@@ -144,3 +144,35 @@ describe('one draft lifecycle', () => {
 		expect(mocks.goto).not.toHaveBeenCalled();
 	});
 });
+
+it('passes edits to the next editor without waiting for storage and isolates other drafts', async () => {
+	const saved = createDraft('2d');
+	draftNode(saved).topo = { routes: [], description: 'Before' };
+	mocks.get.mockResolvedValue(saved);
+	window.history.replaceState(null, '', `/topos/2d/editor?draft=${saved.id}`);
+	const first = render(AutosaveHarness);
+	await ready(first);
+	await fireEvent.input(first.getByLabelText('Description'), { target: { value: 'In memory' } });
+	const url = new URL(`/topos/3d/editor?draft=${saved.id}`, window.location.origin);
+	const cancel = vi.fn();
+	let finish;
+	const complete = new Promise((resolve) => {
+		finish = resolve;
+	});
+	mocks.callback({ to: { url }, cancel, complete });
+	expect(cancel).not.toHaveBeenCalled();
+	expect(mocks.save).not.toHaveBeenCalled();
+	first.unmount();
+	window.history.replaceState(null, '', url);
+	const next = render(AutosaveHarness, { props: { mode: '3d' } });
+	await ready(next);
+	finish();
+	expect(next.getByLabelText('Description')).toHaveValue('In memory');
+	expect(mocks.get).toHaveBeenCalledOnce();
+	await fireEvent.click(next.getByTestId('save'));
+	await waitFor(() => expect(mocks.save).toHaveBeenCalledOnce());
+	const other = createDraft('3d');
+	mocks.callback({ to: { url: new URL(`/crags/editor?draft=${other.id}`, url) }, cancel });
+	expect(cancel).toHaveBeenCalledOnce();
+	await waitFor(() => expect(mocks.goto).toHaveBeenCalledOnce());
+});

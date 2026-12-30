@@ -59,20 +59,23 @@ test('one anonymous draft survives crag, 2D, and 3D switches and reload', async 
 	const navigation = page.getByRole('navigation', { name: 'Draft editors' });
 	await expectCompactActions(page);
 	await page.getByLabel('Description', { exact: true }).fill('Edited in 2D');
-	await page.getByRole('button', { name: 'More editor actions', exact: true }).click();
-	await navigation.getByRole('combobox').selectOption('crag');
+	await switchTo(page, navigation, 'Map Editor');
 	await expect(page).toHaveURL(/\/crags\/editor\?draft=/);
 	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Original crag');
 	await expectCompactActions(page);
 	await page.getByLabel('Name', { exact: true }).fill('Edited crag');
-	await page.getByRole('button', { name: 'More editor actions', exact: true }).click();
-	await navigation.getByRole('combobox').selectOption('3d');
+	await switchTo(page, navigation, '3D Topo');
 	await expect(page).toHaveURL(/\/topos\/3d\/editor\?draft=/);
 	await expectCompactActions(page);
-	await page.getByRole('button', { name: 'More editor actions', exact: true }).click();
-	await navigation.getByRole('combobox').selectOption('2d');
+	await switchTo(page, navigation, 'Topo');
 	await expect(page).toHaveURL(/\/topos\/2d\/editor\?draft=/);
 	await expect(page.getByLabel('Description', { exact: true })).toHaveValue('Edited in 2D');
+	await expect
+		.poll(() => readDraft(page, id))
+		.toMatchObject({
+			name: 'Edited crag',
+			topo: { description: 'Edited in 2D' }
+		});
 	await page.reload();
 	await expect(page.getByLabel('Description', { exact: true })).toHaveValue('Edited in 2D');
 	expect(await readDraft(page, id)).toMatchObject({
@@ -82,9 +85,7 @@ test('one anonymous draft survives crag, 2D, and 3D switches and reload', async 
 	expect(writes).toEqual([]);
 });
 
-test('a failed IndexedDB transaction prevents switching editors and keeps unsaved input', async ({
-	page
-}) => {
+test('a failed background save leaves edits available across editor switches', async ({ page }) => {
 	const id = await seedDraft(page);
 	await page.goto(`/topos/2d/editor?draft=${id}`);
 	const navigation = page.getByRole('navigation', { name: 'Draft editors' });
@@ -94,10 +95,10 @@ test('a failed IndexedDB transaction prevents switching editors and keeps unsave
 			throw new DOMException('Storage full', 'QuotaExceededError');
 		};
 	});
-	await page.getByRole('button', { name: 'More editor actions', exact: true }).click();
-	await navigation.getByRole('combobox').selectOption('crag');
+	await switchTo(page, navigation, 'Map Editor');
+	await expect(page).toHaveURL(/\/crags\/editor\?draft=/);
 	await expect(navigation.getByRole('alert')).toContainText('Storage full');
-	await expect(page).toHaveURL(/\/topos\/2d\/editor\?draft=/);
+	await switchTo(page, navigation, 'Topo');
 	await expect(page.getByLabel('Description', { exact: true })).toHaveValue(
 		'Keep this unsaved edit'
 	);
@@ -154,8 +155,7 @@ test('a fresh topo keeps its active entry without a node query parameter', async
 	await expectCompactActions(page);
 	const id = new URL(page.url()).searchParams.get('draft');
 	expect(id).toBeTruthy();
-	await page.getByRole('button', { name: 'More editor actions', exact: true }).click();
-	await navigation.getByRole('combobox').selectOption('crag');
+	await switchTo(page, navigation, 'Map Editor');
 	await expect(page).toHaveURL(/\/crags\/editor\?draft=/);
 	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('New Crag');
 	await expectCompactActions(page);
@@ -181,9 +181,17 @@ test('adding a model keeps the draft and its existing topo edits', async ({ page
 	expect(new URL(page.url()).searchParams.get('draft')).toBe(id);
 	const navigation = page.getByRole('navigation', { name: 'Draft editors' });
 	await expectCompactActions(page);
-	await page.getByRole('button', { name: 'More editor actions', exact: true }).click();
-	await navigation.getByRole('combobox').selectOption('2d');
+	await switchTo(page, navigation, 'Topo');
 	await expect(page.getByLabel('Description', { exact: true })).toHaveValue('Original topo');
+	await expect
+		.poll(() =>
+			page.evaluate(async (id) => {
+				const { draftsState } = await import('/src/lib/state/drafts.svelte.ts');
+				const draft = await draftsState.get(id);
+				return Boolean(draft.contexts[draft.activeNodeId]?.glbBlob);
+			}, id)
+		)
+		.toBe(true);
 	await page.reload();
 	expect(
 		await page.evaluate(async (id) => {
@@ -194,10 +202,16 @@ test('adding a model keeps the draft and its existing topo edits', async ({ page
 	).toBe(true);
 });
 
+async function switchTo(page, navigation, name) {
+	if (page.viewportSize().width < 1024)
+		await page.getByRole('button', { name: 'More editor actions', exact: true }).click();
+	await navigation.getByRole('button', { name, exact: true }).click();
+}
+
 async function expectCompactActions(page) {
 	await expect(
 		page.getByRole('group', { name: 'Publishing actions', exact: true }).getByRole('button')
-	).toHaveCount(2);
+	).toHaveCount(page.viewportSize().width < 1024 ? 2 : 5);
 	await expect(page.getByRole('combobox', { name: 'Draft editors' })).not.toBeVisible();
 	const primary = page.getByRole('button', { name: 'Submit for review', exact: true });
 	await expect(primary).toBeEnabled();

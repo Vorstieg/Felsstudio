@@ -1,3 +1,4 @@
+import { listDir, readJson } from '$lib/api/felslager';
 import { get } from 'svelte/store';
 import { _ } from 'svelte-i18n';
 import { processingCropSource } from './processing-assets';
@@ -40,9 +41,17 @@ export function validateResultPath(path: string) {
 		throw new Error('Invalid result file path');
 	return path;
 }
+export type ImportStage = 'manifest' | 'files' | 'entry' | 'prepare' | 'save' | 'open';
+type ReportStage = (stage: ImportStage) => void;
+
 /** Only the model and metadata block opening the editor. Remaining files are resumable. */
-export async function downloadProcessingBundle(id: string) {
-	const manifest = await getProcessingResults(id);
+export async function downloadProcessingBundle(
+	id: string,
+	report?: ReportStage,
+	signal?: AbortSignal
+) {
+	report?.('manifest');
+	const manifest = await getProcessingResults(id, signal);
 	validateResultPath(manifest.entryPath);
 	const files: Record<string, Blob> = Object.create(null);
 	const paths = manifest.files.map((file) => validateResultPath(file.path));
@@ -52,9 +61,10 @@ export async function downloadProcessingBundle(id: string) {
 		!paths.includes('project.json')
 	)
 		throw new Error('Invalid processing result manifest');
+	report?.('files');
 	await Promise.all(
 		['model.glb', 'project.json'].map(async (path) => {
-			files[path] = await downloadResultFile(id, path);
+			files[path] = await downloadResultFile(id, path, signal, () => report?.('files'));
 		})
 	);
 	const project = parse3DUploadProject(JSON.parse(await files['project.json'].text()));
@@ -68,9 +78,20 @@ export async function downloadProcessingBundle(id: string) {
 		pendingFiles: paths.filter((path) => !files[path])
 	};
 }
-export async function importProcessingResult(id: string, sourceId?: string | null) {
-	const { manifest, files, project, pendingFiles } = await downloadProcessingBundle(id);
-	const resources = createDraftResources();
+export async function importProcessingResult(
+	id: string,
+	sourceId?: string | null,
+	report?: ReportStage,
+	signal?: AbortSignal,
+	sessionResources?: ReturnType<typeof createDraftResources>
+) {
+	const { manifest, files, project, pendingFiles } = await downloadProcessingBundle(
+		id,
+		report,
+		signal
+	);
+	report?.('entry');
+	const resources = sessionResources ?? createDraftResources();
 	try {
 		const stored = sourceId ? await draftsState.get(sourceId) : null;
 		if (sourceId && !stored) throw new Error(get(_)('editor.error_draft_not_found'));
@@ -84,7 +105,11 @@ export async function importProcessingResult(id: string, sourceId?: string | nul
 		} else {
 			let source = null;
 			try {
-				source = await loadCragEditorEntry(manifest.entryPath);
+				source = await loadCragEditorEntry(
+					manifest.entryPath,
+					<T>(path: string) => readJson<T>(path, signal),
+					(path, options) => listDir(path, options, signal)
+				);
 			} catch (error) {
 				if (!isMissingEntryError(error)) throw error;
 			}
@@ -129,7 +154,14 @@ export async function importProcessingResult(id: string, sourceId?: string | nul
 			entryPath: paths?.topo.replace(/-topo\.json$/, ''),
 			has3DTopoAvailable: true
 		});
-		await loadGlbIntoEditorState(files['model.glb'], editor);
+		signal?.throwIfAborted();
+		report?.('prepare');
+		try {
+			await loadGlbIntoEditorState(files['model.glb'], editor, signal);
+		} finally {
+			// Only the mounted editor needs a preview URL.
+			if (editor.transient.modelUrl) URL.revokeObjectURL(editor.transient.modelUrl);
+		}
 		editor.clustering.rawHits = project.hits;
 		editor.clustering.detectionRays = project.detectionRays;
 		editor.clustering.cameraPositions = getUploadCameraPositions(project);
@@ -175,9 +207,11 @@ export async function importProcessingResult(id: string, sourceId?: string | nul
 			pendingFiles
 		};
 		draft.lastEditor = '3d';
-		await draftsState.save(draft);
-		return { id: draft.id, nodeId: draft.activeNodeId };
+		signal?.throwIfAborted();
+		report?.('save');
+		await draftsState.save(draft, signal, { mergeCachedFiles: !!sourceId });
+		return { id: draft.id, nodeId: draft.activeNodeId, draft };
 	} finally {
-		resources.release();
+		if (!sessionResources) resources.release();
 	}
 }

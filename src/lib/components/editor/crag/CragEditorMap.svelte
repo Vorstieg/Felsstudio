@@ -90,7 +90,8 @@
 
 		async function initialiseMap() {
 			const coords = initialCoordinates || [0, 0];
-			const style = await loadMapStyle(mapStyle).catch(
+			currentLoadedStyle = mapStyle;
+			const style = await loadMapStyle(currentLoadedStyle).catch(
 				() => 'https://demotiles.maplibre.org/style.json'
 			);
 			if (disposed || !mapElement) return;
@@ -111,7 +112,6 @@
 			});
 			map = currentMap;
 			currentMap.on('style.load', () => {
-				currentLoadedStyle = mapStyle;
 				isMapLoaded = true;
 				onStyleLoad(currentMap);
 			});
@@ -125,9 +125,10 @@
 		if (map && isMapLoaded && style !== currentLoadedStyle) {
 			untrack(() => {
 				isMapLoaded = false;
+				// Rebuild custom layers through style.load on every base map change.
 				void loadMapStyle(style)
-					.then((nextStyle) => map?.setStyle(nextStyle, { diff: true }))
-					.catch(() => map?.setStyle('https://demotiles.maplibre.org/style.json', { diff: true }));
+					.then((nextStyle) => map?.setStyle(nextStyle, { diff: false }))
+					.catch(() => map?.setStyle('https://demotiles.maplibre.org/style.json', { diff: false }));
 				currentLoadedStyle = style;
 			});
 		}
