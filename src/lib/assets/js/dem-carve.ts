@@ -148,20 +148,76 @@ export function computeReferencedBoundingBox(root: THREE.Object3D): THREE.Box3 {
 	return box;
 }
 
+export interface RockSeamUniforms {
+	uRockSeamTex: { value: THREE.DataTexture };
+	uRockSeamBounds: { value: THREE.Vector4 };
+	uRockYRange: { value: THREE.Vector2 };
+}
+
+const CARVE_GRID_SIZE = 64;
+const CARVE_PAD_METERS = 12;
+const CARVE_FLOOR_DROP = 0.8;
+
+/**
+ * Compute 2D Euclidean distance (in meters) from a boolean mask via 2-pass chamfer transform.
+ * Matches Felslager's `tiles-3d.js` distance field so preview carving and seam alpha match production.
+ */
+function computeDistanceFieldMeters(
+	mask: Uint8Array,
+	cols: number,
+	rows: number,
+	cellW: number,
+	cellH: number,
+	targetValue: number
+): Float32Array {
+	const size = cols * rows;
+	const dist = new Float32Array(size);
+	const INF = 1e9;
+	for (let i = 0; i < size; i++) {
+		dist[i] = mask[i] === targetValue ? 0 : INF;
+	}
+	const diag = Math.hypot(cellW, cellH);
+
+	for (let r = 0; r < rows; r++) {
+		for (let c = 0; c < cols; c++) {
+			const idx = r * cols + c;
+			let d = dist[idx];
+			if (c > 0) d = Math.min(d, dist[idx - 1] + cellW);
+			if (r > 0) d = Math.min(d, dist[idx - cols] + cellH);
+			if (r > 0 && c > 0) d = Math.min(d, dist[idx - cols - 1] + diag);
+			if (r > 0 && c + 1 < cols) d = Math.min(d, dist[idx - cols + 1] + diag);
+			dist[idx] = d;
+		}
+	}
+	for (let r = rows - 1; r >= 0; r--) {
+		for (let c = cols - 1; c >= 0; c--) {
+			const idx = r * cols + c;
+			let d = dist[idx];
+			if (c + 1 < cols) d = Math.min(d, dist[idx + 1] + cellW);
+			if (r + 1 < rows) d = Math.min(d, dist[idx + cols] + cellH);
+			if (r + 1 < rows && c + 1 < cols) d = Math.min(d, dist[idx + cols + 1] + diag);
+			if (r + 1 < rows && c > 0) d = Math.min(d, dist[idx + cols - 1] + diag);
+			dist[idx] = d;
+		}
+	}
+	return dist;
+}
+
 /**
  * Builds a TerrainCarveGrid directly from a transformed Three.js 3D object (in local meter space:
- * +X = East, +Y = Up, +Z = South) so live GLBs carve the MapLibre 3D DEM just like published 3D tiles.
+ * +X = East, +Y = Up, +Z = South) using the same 64x64 grid, morphological closing, floor diffusion,
+ * and inner edge-alpha feathering as Felslager's `tiles-3d.js` so the editor preview matches Felsverzeichnis.
  */
 export function buildTerrainCarveGridFromObject(
 	root: THREE.Object3D,
 	{
-		maxResolution = 48,
-		featherMeters = 4,
-		carveMarginMeters = 0.8
+		gridSize = CARVE_GRID_SIZE,
+		padMeters = CARVE_PAD_METERS,
+		floorDropMeters = CARVE_FLOOR_DROP
 	}: {
-		maxResolution?: number;
-		featherMeters?: number;
-		carveMarginMeters?: number;
+		gridSize?: number;
+		padMeters?: number;
+		floorDropMeters?: number;
 	} = {}
 ): TerrainCarveGrid | null {
 	root.updateMatrixWorld(true);
@@ -177,14 +233,9 @@ export function buildTerrainCarveGridFromObject(
 	let maxY = -Infinity;
 	let minZ = Infinity;
 	let maxZ = -Infinity;
-	let vertexCount = 0;
 
-	const meshes: Array<{
-		pos: THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
-		index: THREE.BufferAttribute | null;
-		mat: THREE.Matrix4;
-	}> = [];
-	const expandVertex = (
+	const positions: number[] = [];
+	const pushVertex = (
 		pos: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
 		idx: number,
 		mat: THREE.Matrix4
@@ -197,201 +248,214 @@ export function buildTerrainCarveGridFromObject(
 		if (v.y > maxY) maxY = v.y;
 		if (v.z < minZ) minZ = v.z;
 		if (v.z > maxZ) maxZ = v.z;
-		vertexCount++;
+		positions.push(v.x, v.y, v.z);
 	};
+
 	root.traverse((child) => {
 		if (!(child instanceof THREE.Mesh) || !child.geometry?.attributes.position) return;
 		const pos = child.geometry.attributes.position;
 		const index = child.geometry.index;
 		relMatrix.multiplyMatrices(invParent, child.matrixWorld);
 		const mat = relMatrix.clone();
-		meshes.push({ pos, index, mat });
 		if (index) {
+			const seen = new Uint8Array(pos.count);
 			for (let i = 0; i < index.count; i++) {
-				expandVertex(pos, index.getX(i), mat);
+				const vi = index.getX(i);
+				if (seen[vi]) continue;
+				seen[vi] = 1;
+				pushVertex(pos, vi, mat);
 			}
 		} else {
 			for (let i = 0; i < pos.count; i++) {
-				expandVertex(pos, i, mat);
+				pushVertex(pos, i, mat);
 			}
 		}
 	});
 
-	if (vertexCount === 0 || !Number.isFinite(minX)) return null;
+	if (positions.length === 0 || !Number.isFinite(minX)) return null;
 
-	const padMinX = minX - featherMeters;
-	const padMaxX = maxX + featherMeters;
-	const padMinZ = minZ - featherMeters;
-	const padMaxZ = maxZ + featherMeters;
-	const spanX = Math.max(0.5, padMaxX - padMinX);
-	const spanZ = Math.max(0.5, padMaxZ - padMinZ);
-	const maxSpan = Math.max(spanX, spanZ);
+	const cols = gridSize;
+	const rows = gridSize;
+	const size = cols * rows;
 
-	const cols = Math.max(8, Math.min(maxResolution, Math.round((spanX / maxSpan) * maxResolution)));
-	const rows = Math.max(8, Math.min(maxResolution, Math.round((spanZ / maxSpan) * maxResolution)));
-	const total = cols * rows;
+	const round3 = (n: number) => Math.round(n * 1000) / 1000;
+	const padMinX = round3(minX - padMeters);
+	const padMaxX = round3(maxX + padMeters);
+	const padMinZ = round3(minZ - padMeters);
+	const padMaxZ = round3(maxZ + padMeters);
+	const gridMinY = round3(minY - floorDropMeters);
+	const gridMaxY = round3(maxY);
 
-	const cellMinY = new Float32Array(total).fill(Infinity);
-	const occupied = new Uint8Array(total);
+	const spanX = Math.max(1e-3, padMaxX - padMinX);
+	const spanZ = Math.max(1e-3, padMaxZ - padMinZ);
+	const spanY = Math.max(1e-3, gridMaxY - gridMinY);
 	const cellW = spanX / cols;
 	const cellH = spanZ / rows;
 
-	const stampCell = (c: number, r: number, y: number) => {
+	const rawFloor = new Float32Array(size).fill(Infinity);
+	const rawOccupied = new Uint8Array(size);
+
+	for (let i = 0; i < positions.length; i += 3) {
+		const vx = positions[i];
+		const vy = positions[i + 1];
+		const vz = positions[i + 2];
+		const c = Math.max(0, Math.min(cols - 1, Math.floor(((vx - padMinX) / spanX) * cols)));
+		const r = Math.max(0, Math.min(rows - 1, Math.floor(((vz - padMinZ) / spanZ) * rows)));
 		const idx = r * cols + c;
-		const targetY = y - carveMarginMeters;
-		if (targetY < cellMinY[idx]) cellMinY[idx] = targetY;
-		occupied[idx] = 1;
-	};
+		rawOccupied[idx] = 1;
+		if (vy < rawFloor[idx]) rawFloor[idx] = vy;
+	}
 
-	const a = new THREE.Vector3();
-	const b = new THREE.Vector3();
-	const p = new THREE.Vector3();
-
-	for (const { pos, index, mat } of meshes) {
-		const triCount = index ? Math.floor(index.count / 3) : Math.floor(pos.count / 3);
-		for (let t = 0; t < triCount; t++) {
-			const i0 = index ? index.getX(t * 3) : t * 3;
-			const i1 = index ? index.getX(t * 3 + 1) : t * 3 + 1;
-			const i2 = index ? index.getX(t * 3 + 2) : t * 3 + 2;
-			a.fromBufferAttribute(pos, i0).applyMatrix4(mat);
-			b.fromBufferAttribute(pos, i1).applyMatrix4(mat);
-			p.fromBufferAttribute(pos, i2).applyMatrix4(mat);
-
-			// Always stamp triangle vertices so vertical/degenerate XZ triangles still mark their cells
-			for (const pt of [a, b, p]) {
-				const c = Math.max(0, Math.min(cols - 1, Math.floor(((pt.x - padMinX) / spanX) * cols)));
-				const r = Math.max(0, Math.min(rows - 1, Math.floor(((pt.z - padMinZ) / spanZ) * rows)));
-				stampCell(c, r, pt.y);
+	// Morphological 1-cell closing so tiny gaps inside the rock footprint are filled
+	const dilated = new Uint8Array(size);
+	for (let r = 0; r < rows; r++) {
+		for (let c = 0; c < cols; c++) {
+			const idx = r * cols + c;
+			if (rawOccupied[idx]) {
+				dilated[idx] = 1;
+				continue;
 			}
-
-			// Rasterize triangle interior in XZ so large triangles leave no holes
-			const denom = (b.z - p.z) * (a.x - p.x) + (p.x - b.x) * (a.z - p.z);
-			if (Math.abs(denom) < 1e-6) continue;
-			const tMinX = Math.min(a.x, b.x, p.x);
-			const tMaxX = Math.max(a.x, b.x, p.x);
-			const tMinZ = Math.min(a.z, b.z, p.z);
-			const tMaxZ = Math.max(a.z, b.z, p.z);
-			const cMin = Math.max(0, Math.floor(((tMinX - padMinX) / spanX) * cols));
-			const cMax = Math.min(cols - 1, Math.floor(((tMaxX - padMinX) / spanX) * cols));
-			const rMin = Math.max(0, Math.floor(((tMinZ - padMinZ) / spanZ) * rows));
-			const rMax = Math.min(rows - 1, Math.floor(((tMaxZ - padMinZ) / spanZ) * rows));
-			for (let r = rMin; r <= rMax; r++) {
-				const cz = padMinZ + (r + 0.5) * cellH;
-				for (let c = cMin; c <= cMax; c++) {
-					const cx = padMinX + (c + 0.5) * cellW;
-					const w0 = ((b.z - p.z) * (cx - p.x) + (p.x - b.x) * (cz - p.z)) / denom;
-					const w1 = ((p.z - a.z) * (cx - p.x) + (a.x - p.x) * (cz - p.z)) / denom;
-					const w2 = 1 - w0 - w1;
-					if (w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4) {
-						stampCell(c, r, w0 * a.y + w1 * b.y + w2 * p.y);
+			let hit = 0;
+			for (let dr = -1; dr <= 1 && !hit; dr++) {
+				const nr = r + dr;
+				if (nr < 0 || nr >= rows) continue;
+				for (let dc = -1; dc <= 1; dc++) {
+					const nc = c + dc;
+					if (nc < 0 || nc >= cols) continue;
+					if (rawOccupied[nr * cols + nc]) {
+						hit = 1;
+						break;
 					}
 				}
 			}
+			dilated[idx] = hit;
+		}
+	}
+	const occupied = new Uint8Array(size);
+	for (let r = 0; r < rows; r++) {
+		for (let c = 0; c < cols; c++) {
+			const idx = r * cols + c;
+			if (rawOccupied[idx]) {
+				occupied[idx] = 1;
+				continue;
+			}
+			let allNeighbors = 1;
+			for (let dr = -1; dr <= 1 && allNeighbors; dr++) {
+				const nr = r + dr;
+				if (nr < 0 || nr >= rows) {
+					allNeighbors = 0;
+					break;
+				}
+				for (let dc = -1; dc <= 1; dc++) {
+					const nc = c + dc;
+					if (nc < 0 || nc >= cols || !dilated[nr * cols + nc]) {
+						allNeighbors = 0;
+						break;
+					}
+				}
+			}
+			occupied[idx] = allNeighbors;
 		}
 	}
 
-	// Flood-fill from the grid border to separate true exterior apron from interior scan holes.
-	const exterior = new Uint8Array(total);
-	const extQueue = new Int32Array(total);
-	let extHead = 0;
-	let extTail = 0;
-	const markExterior = (c: number, r: number) => {
-		const idx = r * cols + c;
-		if (occupied[idx] || exterior[idx]) return;
-		exterior[idx] = 1;
-		extQueue[extTail++] = idx;
-	};
-	for (let c = 0; c < cols; c++) {
-		markExterior(c, 0);
-		markExterior(c, rows - 1);
-	}
-	for (let r = 1; r < rows - 1; r++) {
-		markExterior(0, r);
-		markExterior(cols - 1, r);
-	}
-	while (extHead < extTail) {
-		const idx = extQueue[extHead++];
-		const r = Math.floor(idx / cols);
-		const c = idx - r * cols;
-		if (c > 0) markExterior(c - 1, r);
-		if (c < cols - 1) markExterior(c + 1, r);
-		if (r > 0) markExterior(c, r - 1);
-		if (r < rows - 1) markExterior(c, r + 1);
-	}
-
-	// Propagate height & compute cell distance to footprint (also fills interior holes with nearest rock floor).
-	const cellSize = Math.min(spanX / cols, spanZ / rows);
-	const featherCells = Math.max(1, Math.ceil(featherMeters / Math.max(cellSize, 0.25)));
-	const distField = new Float32Array(total).fill(Infinity);
-	const resolvedY = new Float32Array(cellMinY);
-	const queue = new Int32Array(total);
-	let head = 0;
-	let tail = 0;
-
-	for (let i = 0; i < total; i++) {
-		if (occupied[i]) {
-			distField[i] = 0;
-			queue[tail++] = i;
+	// Initialize floor height grid and diffuse outward into unoccupied skirt cells
+	const floorY = new Float32Array(size);
+	const known = new Uint8Array(size);
+	for (let i = 0; i < size; i++) {
+		if (Number.isFinite(rawFloor[i])) {
+			floorY[i] = Math.max(gridMinY, rawFloor[i] - 0.35);
+			known[i] = 1;
+		} else {
+			floorY[i] = gridMinY;
 		}
 	}
 
-	const dirs = [
-		[-1, 0, 1],
-		[1, 0, 1],
-		[0, -1, 1],
-		[0, 1, 1],
-		[-1, -1, Math.SQRT2],
-		[1, -1, Math.SQRT2],
-		[-1, 1, Math.SQRT2],
-		[1, 1, Math.SQRT2]
-	] as const;
-
-	while (head < tail) {
-		const idx = queue[head++];
-		const curDist = distField[idx];
-		if (exterior[idx] && curDist >= featherCells) continue;
-		const r = Math.floor(idx / cols);
-		const c = idx - r * cols;
-		for (const [dc, dr, step] of dirs) {
-			const nc = c + dc;
-			const nr = r + dr;
-			if (nc < 0 || nc >= cols || nr < 0 || nr >= rows) continue;
-			const nIdx = nr * cols + nc;
-			const nextDist = curDist + step;
-			if (exterior[nIdx] && nextDist > featherCells) continue;
-			if (nextDist < distField[nIdx]) {
-				distField[nIdx] = nextDist;
-				if (!occupied[nIdx]) resolvedY[nIdx] = resolvedY[idx];
-				queue[tail++] = nIdx;
+	const nextFloor = new Float32Array(size);
+	const nextKnown = new Uint8Array(size);
+	const maxIters = Math.max(cols, rows);
+	for (let iter = 0; iter < maxIters; iter++) {
+		let changed = false;
+		nextFloor.set(floorY);
+		nextKnown.set(known);
+		for (let r = 0; r < rows; r++) {
+			for (let c = 0; c < cols; c++) {
+				const idx = r * cols + c;
+				if (known[idx]) continue;
+				let sum = 0;
+				let count = 0;
+				if (c > 0 && known[idx - 1]) {
+					sum += floorY[idx - 1];
+					count++;
+				}
+				if (c + 1 < cols && known[idx + 1]) {
+					sum += floorY[idx + 1];
+					count++;
+				}
+				if (r > 0 && known[idx - cols]) {
+					sum += floorY[idx - cols];
+					count++;
+				}
+				if (r + 1 < rows && known[idx + cols]) {
+					sum += floorY[idx + cols];
+					count++;
+				}
+				if (count > 0) {
+					nextFloor[idx] = sum / count;
+					nextKnown[idx] = 1;
+					changed = true;
+				}
 			}
 		}
+		floorY.set(nextFloor);
+		known.set(nextKnown);
+		if (!changed) break;
 	}
 
-	const gridMinY = minY - carveMarginMeters;
-	const gridMaxY = Math.max(gridMinY + 0.1, maxY);
-	const spanY = gridMaxY - gridMinY;
-	const bytes = new Uint8Array(total * 3);
-
-	for (let i = 0; i < total; i++) {
-		const base = i * 3;
-		const isInterior = !exterior[i];
-		const d = distField[i];
-		if (
-			(!isInterior && (!Number.isFinite(d) || d > featherCells)) ||
-			!Number.isFinite(resolvedY[i])
-		) {
-			bytes[base] = 0;
-			bytes[base + 1] = 128; // neutral / untouched
-			bytes[base + 2] = 0;
-			continue;
+	// Light 3-pass smoothing on outer skirt cells
+	for (let pass = 0; pass < 3; pass++) {
+		nextFloor.set(floorY);
+		for (let r = 1; r < rows - 1; r++) {
+			for (let c = 1; c < cols - 1; c++) {
+				const idx = r * cols + c;
+				if (rawOccupied[idx]) continue;
+				nextFloor[idx] =
+					(floorY[idx] * 2 +
+						floorY[idx - 1] +
+						floorY[idx + 1] +
+						floorY[idx - cols] +
+						floorY[idx + cols]) /
+					6;
+			}
 		}
-		const hNorm = Math.max(0, Math.min(1, (resolvedY[i] - gridMinY) / spanY));
-		const weight = isInterior ? 1 : Math.max(0, 1 - d / featherCells);
-		bytes[base] = Math.round(hNorm * 255);
-		// Interior (occupied + interior scan holes): modeByte = 0 (conform: carves protruding terrain & lifts gaps).
-		// Exterior apron: modeByte > 128 (raise-only: lifts terrain up to meet the rock skirt without carving a moat).
-		bytes[base + 1] = isInterior ? 0 : Math.max(128, Math.min(255, 128 + Math.round(127 * weight)));
-		bytes[base + 2] = Math.round(weight * 255);
+		floorY.set(nextFloor);
+	}
+
+	const distOutside = computeDistanceFieldMeters(occupied, cols, rows, cellW, cellH, 1);
+	const distInside = computeDistanceFieldMeters(occupied, cols, rows, cellW, cellH, 0);
+
+	const bytes = new Uint8Array(size * 3);
+	const featherMeters = Math.max(2.0, Math.min(4.0, Math.min(cellW, cellH) * 2.5));
+	for (let i = 0; i < size; i++) {
+		const hNorm = Math.max(0, Math.min(1, (floorY[i] - gridMinY) / spanY));
+		const hByte = Math.round(hNorm * 255);
+
+		let modeByte = 128;
+		let edgeAlphaByte = 0;
+		if (occupied[i]) {
+			const innerBlend = Math.min(1, distInside[i] / featherMeters);
+			const conformStrength = 0.35 + 0.65 * innerBlend;
+			modeByte = Math.max(0, Math.min(127, Math.round(128 - conformStrength * 128)));
+			edgeAlphaByte = Math.max(0, Math.min(255, Math.round(innerBlend * 255)));
+		} else if (distOutside[i] < padMeters) {
+			const t = 1 - distOutside[i] / padMeters;
+			const raiseStrength = t * t;
+			modeByte = Math.max(128, Math.min(255, Math.round(128 + raiseStrength * 124)));
+			edgeAlphaByte = 0;
+		}
+
+		bytes[i * 3] = hByte;
+		bytes[i * 3 + 1] = modeByte;
+		bytes[i * 3 + 2] = edgeAlphaByte;
 	}
 
 	return {
@@ -405,6 +469,93 @@ export function buildTerrainCarveGridFromObject(
 		maxY: gridMaxY,
 		data: encodeBase64Bytes(bytes)
 	};
+}
+
+function createRockSeamTexture(grid: TerrainCarveGrid): THREE.DataTexture {
+	const bytes = decodeBase64Bytes(grid.data);
+	const pixelCount = grid.cols * grid.rows;
+	const texData = new Uint8Array(pixelCount * 4);
+	for (let i = 0; i < pixelCount; i++) {
+		texData[i * 4] = bytes[i * 3];
+		texData[i * 4 + 1] = bytes[i * 3 + 2];
+		texData[i * 4 + 3] = 255;
+	}
+	const tex = new THREE.DataTexture(texData, grid.cols, grid.rows, THREE.RGBAFormat);
+	tex.magFilter = THREE.LinearFilter;
+	tex.minFilter = THREE.LinearFilter;
+	tex.wrapS = THREE.ClampToEdgeWrapping;
+	tex.wrapT = THREE.ClampToEdgeWrapping;
+	tex.generateMipmaps = false;
+	tex.needsUpdate = true;
+	return tex;
+}
+
+export function buildRockSeamUniforms(grid: TerrainCarveGrid): RockSeamUniforms {
+	return {
+		uRockSeamTex: { value: createRockSeamTexture(grid) },
+		uRockSeamBounds: {
+			value: new THREE.Vector4(
+				grid.minX,
+				grid.minZ,
+				1 / Math.max(1e-3, grid.maxX - grid.minX),
+				1 / Math.max(1e-3, grid.maxZ - grid.minZ)
+			)
+		},
+		uRockYRange: { value: new THREE.Vector2(grid.minY, grid.maxY) }
+	};
+}
+
+export function updateRockSeamUniforms(uniforms: RockSeamUniforms, grid: TerrainCarveGrid): void {
+	const prevTex = uniforms.uRockSeamTex.value;
+	uniforms.uRockSeamTex.value = createRockSeamTexture(grid);
+	prevTex.dispose();
+	uniforms.uRockSeamBounds.value.set(
+		grid.minX,
+		grid.minZ,
+		1 / Math.max(1e-3, grid.maxX - grid.minX),
+		1 / Math.max(1e-3, grid.maxZ - grid.minZ)
+	);
+	uniforms.uRockYRange.value.set(grid.minY, grid.maxY);
+}
+
+export function applyGroundSeamBlendShader(
+	mat: THREE.MeshStandardMaterial,
+	uniforms: RockSeamUniforms
+): void {
+	mat.transparent = true;
+	mat.depthWrite = true;
+	mat.onBeforeCompile = (shader) => {
+		shader.uniforms.uRockSeamTex = uniforms.uRockSeamTex;
+		shader.uniforms.uRockSeamBounds = uniforms.uRockSeamBounds;
+		shader.uniforms.uRockYRange = uniforms.uRockYRange;
+		shader.vertexShader = shader.vertexShader
+			.replace('#include <common>', '#include <common>\nvarying vec3 vRockLocalPos;')
+			.replace(
+				'#include <begin_vertex>',
+				'#include <begin_vertex>\nvRockLocalPos = (modelMatrix * vec4(transformed, 1.0)).xyz;'
+			);
+		shader.fragmentShader = shader.fragmentShader
+			.replace(
+				'#include <common>',
+				`#include <common>
+varying vec3 vRockLocalPos;
+uniform sampler2D uRockSeamTex;
+uniform vec4 uRockSeamBounds;
+uniform vec2 uRockYRange;`
+			)
+			.replace(
+				'#include <opaque_fragment>',
+				`vec2 seamUv = clamp((vRockLocalPos.xz - uRockSeamBounds.xy) * uRockSeamBounds.zw, 0.0, 1.0);
+vec2 seamSample = texture2D(uRockSeamTex, seamUv).rg;
+float heightAboveFloor = vRockLocalPos.y - mix(uRockYRange.x, uRockYRange.y, seamSample.r);
+float edgeAlpha = mix(seamSample.g, 1.0, smoothstep(3.0, 7.5, heightAboveFloor));
+if (edgeAlpha < 0.02) discard;
+outgoingLight *= mix(0.84, 1.0, smoothstep(0.0, 2.5, heightAboveFloor));
+diffuseColor.a *= edgeAlpha;
+#include <opaque_fragment>`
+			);
+	};
+	mat.customProgramCacheKey = () => 'fels-ground-seam-v1';
 }
 
 function entryOverlapsTile(entry: DemCarveEntry, tile: TileXYZ): boolean {

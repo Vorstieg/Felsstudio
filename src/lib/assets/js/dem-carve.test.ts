@@ -2,6 +2,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
+	applyGroundSeamBlendShader,
+	buildRockSeamUniforms,
 	buildTerrainCarveGridFromObject,
 	carveTerrariumRgbaBuffer,
 	clearDemCarveRegistry,
@@ -12,7 +14,8 @@ import {
 	getRegisteredDemCarveEntries,
 	lngLatToMercator,
 	registerDemCarveTarget,
-	sampleTerrainCarveGrid
+	sampleTerrainCarveGrid,
+	updateRockSeamUniforms
 } from './dem-carve.ts';
 
 afterEach(() => {
@@ -20,30 +23,32 @@ afterEach(() => {
 });
 
 describe('dem-carve', () => {
-	it('builds a valid TerrainCarveGrid from a Three.js mesh and lowers protruding DEM pixels', () => {
-		const mesh = new THREE.Mesh(new THREE.BoxGeometry(10, 12, 6));
+	it('builds a valid TerrainCarveGrid matching Felslager tiles-3d and lowers protruding DEM pixels', () => {
+		const mesh = new THREE.Mesh(new THREE.BoxGeometry(10, 12, 6, 16, 1, 16));
 		const pivot = new THREE.Group();
 		pivot.add(mesh);
 
 		const grid = buildTerrainCarveGridFromObject(pivot, {
-			maxResolution: 24,
-			featherMeters: 4,
-			carveMarginMeters: 0.5
+			gridSize: 32,
+			padMeters: 12,
+			floorDropMeters: 0.8
 		});
 		expect(grid).not.toBeNull();
-		expect(grid!.minY).toBeCloseTo(-6.5, 4);
+		expect(grid!.cols).toBe(32);
+		expect(grid!.rows).toBe(32);
+		expect(grid!.minY).toBeCloseTo(-6.8, 4);
 		expect(grid!.maxY).toBeCloseTo(6, 4);
 
 		const bytes = decodeBase64Bytes(grid!.data);
 		expect(bytes.length).toBe(grid!.cols * grid!.rows * 3);
 
-		// Center of the rock footprint should have full conform weight (~1) and targetLocalY ~ -6.5
+		// Center of the rock footprint should have strong conform weight and targetLocalY ~ -6.35 (rawFloor - 0.35)
 		const centerSample = sampleTerrainCarveGrid(grid!, bytes, 0, 0);
 		expect(centerSample).not.toBeNull();
-		expect(centerSample!.conformWeight).toBeCloseTo(1, 2);
-		expect(centerSample!.targetLocalY).toBeCloseTo(-6.5, 1);
+		expect(centerSample!.conformWeight).toBeGreaterThan(0.8);
+		expect(centerSample!.targetLocalY).toBeCloseTo(-6.35, 1);
 
-		// Far outside the footprint + feather should return null
+		// Far outside the footprint + pad should return null
 		expect(sampleTerrainCarveGrid(grid!, bytes, 50, 50)).toBeNull();
 
 		// Now verify carving an actual Terrarium RGBA tile where terrain bulges at 410m over a 400m model
@@ -81,7 +86,7 @@ describe('dem-carve', () => {
 		const py = Math.floor((my * n - tile.y) * height);
 		const idx = (py * width + px) * 4;
 		const carvedElev = decodeTerrariumElevation(rgba[idx], rgba[idx + 1], rgba[idx + 2]);
-		// Model base is at 400 - 6.5 = 393.5m, well below the original 410m terrain bulge
+		// Model base is at 400 - 6.35 = 393.65m, well below the original 410m terrain bulge
 		expect(carvedElev).toBeLessThan(400);
 	});
 
@@ -101,8 +106,8 @@ describe('dem-carve', () => {
 		expect(box.max.x).toBe(2);
 
 		const grid = buildTerrainCarveGridFromObject(mesh, {
-			featherMeters: 2,
-			carveMarginMeters: 0.2
+			padMeters: 2,
+			floorDropMeters: 0.2
 		});
 		expect(grid).not.toBeNull();
 		expect(grid!.minX).toBeCloseTo(-2, 4);
@@ -119,7 +124,7 @@ describe('dem-carve', () => {
 		pivot.rotation.set(-Math.PI / 2, 0, 0);
 		pivot.scale.set(2, 2, 2);
 
-		const grid = buildTerrainCarveGridFromObject(pivot, { featherMeters: 0, carveMarginMeters: 0 });
+		const grid = buildTerrainCarveGridFromObject(pivot, { padMeters: 0, floorDropMeters: 0 });
 		expect(grid).not.toBeNull();
 		// After -90deg X rotation and 2x scale: X spans [-2, 2], Y spans [-4, 4], Z spans [-20, 20]
 		expect(grid!.minX).toBeCloseTo(-2, 3);
@@ -128,5 +133,41 @@ describe('dem-carve', () => {
 		expect(grid!.maxY).toBeCloseTo(4, 3);
 		expect(grid!.minZ).toBeCloseTo(-20, 3);
 		expect(grid!.maxZ).toBeCloseTo(20, 3);
+	});
+
+	it('builds, updates, and applies ground seam blend uniforms matching Felsverzeichnis', () => {
+		const mesh = new THREE.Mesh(new THREE.BoxGeometry(10, 8, 10, 12, 1, 12));
+		const grid1 = buildTerrainCarveGridFromObject(mesh, { gridSize: 16 })!;
+		const uniforms = buildRockSeamUniforms(grid1);
+		expect(uniforms.uRockSeamTex.value.image.width).toBe(16);
+		expect(uniforms.uRockYRange.value.x).toBeCloseTo(grid1.minY, 4);
+		expect(uniforms.uRockYRange.value.y).toBeCloseTo(grid1.maxY, 4);
+
+		const mat = new THREE.MeshStandardMaterial();
+		applyGroundSeamBlendShader(mat, uniforms);
+		expect(mat.transparent).toBe(true);
+		expect(mat.depthWrite).toBe(true);
+		expect(mat.customProgramCacheKey()).toBe('fels-ground-seam-v1');
+
+		const shader = {
+			uniforms: {} as Record<string, unknown>,
+			vertexShader: '#include <common>\n#include <begin_vertex>',
+			fragmentShader: '#include <common>\n#include <opaque_fragment>'
+		};
+		mat.onBeforeCompile(
+			shader as unknown as THREE.WebGLProgramParametersWithUniforms,
+			{} as THREE.WebGLRenderer
+		);
+		expect(shader.uniforms.uRockSeamTex).toBe(uniforms.uRockSeamTex);
+		expect(shader.vertexShader).toContain('modelMatrix * vec4(transformed, 1.0)');
+		expect(shader.fragmentShader).toContain('if (edgeAlpha < 0.02) discard;');
+
+		mesh.scale.set(2, 2, 2);
+		const grid2 = buildTerrainCarveGridFromObject(mesh, { gridSize: 16 })!;
+		const prevTex = uniforms.uRockSeamTex.value;
+		updateRockSeamUniforms(uniforms, grid2);
+		expect(uniforms.uRockSeamTex.value).not.toBe(prevTex);
+		expect(uniforms.uRockYRange.value.y).toBeCloseTo(grid2.maxY, 4);
+		uniforms.uRockSeamTex.value.dispose();
 	});
 });

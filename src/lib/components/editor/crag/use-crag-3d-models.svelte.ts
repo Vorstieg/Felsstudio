@@ -6,10 +6,14 @@ import maplibregl, {
 import * as THREE from 'three';
 import { loadGltf } from '$lib/assets/js/gltf-loader.ts';
 import {
+	applyGroundSeamBlendShader,
+	buildRockSeamUniforms,
 	buildTerrainCarveGridFromObject,
 	computeReferencedBoundingBox,
 	registerDemCarveTarget,
 	unregisterDemCarveTarget,
+	updateRockSeamUniforms,
+	type RockSeamUniforms,
 	type TerrainCarveGrid
 } from '$lib/assets/js/dem-carve.ts';
 import { fileUrl } from '$lib/api/felslager.ts';
@@ -31,6 +35,9 @@ type LoadedModelEntry = {
 	key: string;
 	scene: THREE.Group;
 	pivot: THREE.Group;
+	minY: number;
+	maxY: number;
+	seamUniforms?: RockSeamUniforms;
 };
 
 type ModelCustomLayer = CustomLayerInterface & {
@@ -161,7 +168,8 @@ export function useCrag3DModels({
 		map: MapLibreMap,
 		nodeId: string,
 		lngLat: Point2,
-		storedAltitude: number
+		storedAltitude: number,
+		entry: Pick<LoadedModelEntry, 'minY' | 'maxY'>
 	): number {
 		if (storedAltitude !== 0) return storedAltitude;
 		const cached = baseTerrainAltitudes.get(nodeId);
@@ -173,11 +181,12 @@ export function useCrag3DModels({
 			return cached.alt;
 		}
 		const terrain = map.queryTerrainElevation(lngLat);
-		if (typeof terrain === 'number' && Number.isFinite(terrain)) {
-			baseTerrainAltitudes.set(nodeId, { lng: lngLat[0], lat: lngLat[1], alt: terrain });
-			return terrain;
+		if (typeof terrain === 'number' && Number.isFinite(terrain) && terrain > 0) {
+			const alt = terrain - 0.5 * (entry.minY + entry.maxY);
+			baseTerrainAltitudes.set(nodeId, { lng: lngLat[0], lat: lngLat[1], alt });
+			return alt;
 		}
-		return 0;
+		return Math.max(0, -entry.minY);
 	}
 
 	function applyDemCarve() {
@@ -185,8 +194,8 @@ export function useCrag3DModels({
 		const map = getMap();
 		if (disposed || !map) return;
 
-		// Flat styles have no DEM to carve. Still unregister targets on style changes.
-		const nodes = map.getSource('terrainSource') ? visibleNodes() : [];
+		const hasTerrainSource = Boolean(map.getSource('terrainSource'));
+		const nodes = visibleNodes();
 		const activeCarveIds = new Set<string>();
 		const parts: string[] = [];
 
@@ -194,11 +203,7 @@ export function useCrag3DModels({
 			if (!node.clientId) continue;
 			const entry = loadedModels.get(node.clientId);
 			if (!entry) continue;
-			const coords = getNodeCoordinates(node);
-			if (!coords) continue;
 
-			const lngLat: Point2 = [coords[0], coords[1]];
-			const renderAlt = resolveRenderAltitude(map, node.clientId, lngLat, coords[2]);
 			const { rotation, scale } = getNodeTransform(node);
 			const transformKey = `${entry.key}|${rotation.map((n) => n.toFixed(4)).join(',')}|${scale.map((n) => n.toFixed(4)).join(',')}`;
 
@@ -212,9 +217,18 @@ export function useCrag3DModels({
 					grid: buildTerrainCarveGridFromObject(entry.pivot)
 				};
 				carveGridCache.set(node.clientId, cached);
+				if (entry.seamUniforms && cached.grid) {
+					updateRockSeamUniforms(entry.seamUniforms, cached.grid);
+					map.triggerRepaint();
+				}
 			}
 
-			if (!cached.grid) continue;
+			if (!hasTerrainSource || !cached.grid) continue;
+			const coords = getNodeCoordinates(node);
+			if (!coords) continue;
+
+			const lngLat: Point2 = [coords[0], coords[1]];
+			const renderAlt = resolveRenderAltitude(map, node.clientId, lngLat, coords[2], entry);
 			registerDemCarveTarget({
 				id: node.clientId,
 				lng: coords[0],
@@ -285,27 +299,50 @@ export function useCrag3DModels({
 			const gltf = await loadGltf(file);
 			if (disposed || loadingKeys.get(nodeId) !== source.key) return;
 
-			gltf.scene.traverse((child) => {
-				if (child instanceof THREE.Mesh && child.material) {
-					const mats = Array.isArray(child.material) ? child.material : [child.material];
-					for (const mat of mats) {
-						if (mat instanceof THREE.MeshStandardMaterial) {
-							mat.roughness = Math.max(mat.roughness || 0, 0.8);
-							mat.metalness = 0;
-						}
-						mat.needsUpdate = true;
-					}
-				}
-			});
-
 			const box = computeReferencedBoundingBox(gltf.scene);
-			const center = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3());
-			gltf.scene.position.copy(center.negate());
+			const minY = box.isEmpty() ? 0 : box.min.y;
+			const maxY = box.isEmpty() ? 0 : box.max.y;
 
 			const pivot = new THREE.Group();
 			pivot.add(gltf.scene);
 
-			loadedModels.set(nodeId, { key: source.key, scene: gltf.scene, pivot });
+			const { rotation, scale } = getNodeTransform(node);
+			pivot.rotation.set(rotation[0], rotation[1], rotation[2]);
+			pivot.scale.set(scale[0], scale[1], scale[2]);
+			const initialGrid = buildTerrainCarveGridFromObject(pivot);
+			const seamUniforms = initialGrid ? buildRockSeamUniforms(initialGrid) : undefined;
+			const transformKey = `${source.key}|${rotation.map((n) => n.toFixed(4)).join(',')}|${scale.map((n) => n.toFixed(4)).join(',')}`;
+			carveGridCache.set(nodeId, { transformKey, grid: initialGrid });
+
+			gltf.scene.traverse((child) => {
+				if (!(child instanceof THREE.Mesh)) return;
+				child.renderOrder = 0;
+				child.frustumCulled = false;
+				if (child.geometry && !child.geometry.attributes.normal) {
+					child.geometry.computeVertexNormals();
+				}
+				if (!child.material) return;
+				const mats = Array.isArray(child.material) ? child.material : [child.material];
+				for (const mat of mats) {
+					if (!mat || !('roughness' in mat)) continue;
+					const stdMat = mat as THREE.MeshStandardMaterial;
+					stdMat.side = THREE.FrontSide;
+					stdMat.roughness = 0.92;
+					stdMat.metalness = 0.04;
+					if (seamUniforms) applyGroundSeamBlendShader(stdMat, seamUniforms);
+					stdMat.needsUpdate = true;
+				}
+			});
+
+			loadedModels.get(nodeId)?.seamUniforms?.uRockSeamTex.value.dispose();
+			loadedModels.set(nodeId, {
+				key: source.key,
+				scene: gltf.scene,
+				pivot,
+				minY,
+				maxY,
+				seamUniforms
+			});
 			modelRevision += 1;
 			scheduleDemCarveRefresh(true);
 			getMap()?.triggerRepaint();
@@ -329,6 +366,7 @@ export function useCrag3DModels({
 		}
 		for (const id of [...loadedModels.keys()]) {
 			if (!activeIds.has(id)) {
+				loadedModels.get(id)?.seamUniforms?.uRockSeamTex.value.dispose();
 				loadedModels.delete(id);
 				modelRevision += 1;
 			}
@@ -347,16 +385,9 @@ export function useCrag3DModels({
 			this.camera = new THREE.PerspectiveCamera();
 			this.scene = new THREE.Scene();
 
-			const dir1 = new THREE.DirectionalLight(0xffffff, 1.2);
-			dir1.position.set(0, -70, 100).normalize();
-			this.scene.add(dir1);
-
-			const dir2 = new THREE.DirectionalLight(0xffffff, 0.9);
-			dir2.position.set(0, 70, 100).normalize();
-			this.scene.add(dir2);
-
-			const ambient = new THREE.AmbientLight(0xffffff, 0.7);
-			this.scene.add(ambient);
+			const keyLight = new THREE.DirectionalLight(0xfff7e6, 0.45);
+			keyLight.position.set(60, 120, 80);
+			this.scene.add(new THREE.HemisphereLight(0xeef4fa, 0x3b4a34, 1.35), keyLight);
 
 			this.rootGroup = new THREE.Group();
 			this.scene.add(this.rootGroup);
@@ -367,6 +398,8 @@ export function useCrag3DModels({
 				antialias: true
 			});
 			this.renderer.autoClear = false;
+			this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+			this.renderer.toneMappingExposure = 0.92;
 		},
 		render(
 			this: ModelCustomLayer,
@@ -393,7 +426,7 @@ export function useCrag3DModels({
 				if (!coords) continue;
 
 				const lngLat: Point2 = [coords[0], coords[1]];
-				const renderAlt = resolveRenderAltitude(map, node.clientId, lngLat, coords[2]);
+				const renderAlt = resolveRenderAltitude(map, node.clientId, lngLat, coords[2], entry);
 				if (node.clientId === activeId) {
 					const sampled = map.queryTerrainElevation(lngLat);
 					const rounded =
@@ -403,12 +436,24 @@ export function useCrag3DModels({
 					if (rounded !== terrainElevation) terrainElevation = rounded;
 				}
 
-				const mercator = maplibregl.MercatorCoordinate.fromLngLat(lngLat, renderAlt);
-				const scale = mercator.meterInMercatorCoordinateUnits();
-				const modelMatrix = new THREE.Matrix4()
-					.makeTranslation(mercator.x, mercator.y, mercator.z)
-					.scale(new THREE.Vector3(scale, -scale, scale))
-					.multiply(ROTATION_X_UP);
+				const getMatrixForModel = (
+					map as unknown as {
+						transform?: {
+							getMatrixForModel?: (loc: [number, number], alt?: number) => ArrayLike<number>;
+						};
+					}
+				).transform?.getMatrixForModel;
+				let modelMatrix: THREE.Matrix4;
+				if (typeof getMatrixForModel === 'function') {
+					modelMatrix = new THREE.Matrix4().fromArray(getMatrixForModel(lngLat, renderAlt));
+				} else {
+					const mercator = maplibregl.MercatorCoordinate.fromLngLat(lngLat, renderAlt);
+					const scale = mercator.meterInMercatorCoordinateUnits();
+					modelMatrix = new THREE.Matrix4()
+						.makeTranslation(mercator.x, mercator.y, mercator.z)
+						.scale(new THREE.Vector3(scale, -scale, scale))
+						.multiply(ROTATION_X_UP);
+				}
 
 				const projection = mainMatrix.clone().multiply(modelMatrix);
 				this.camera.projectionMatrix = projection;
@@ -584,6 +629,9 @@ export function useCrag3DModels({
 		registeredCarveIds.clear();
 		carveGridCache.clear();
 		baseTerrainAltitudes.clear();
+		for (const entry of loadedModels.values()) {
+			entry.seamUniforms?.uRockSeamTex.value.dispose();
+		}
 		loadedModels.clear();
 		loadingKeys.clear();
 	}
